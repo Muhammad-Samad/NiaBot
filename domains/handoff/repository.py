@@ -70,6 +70,24 @@ def get_latest(sid: str, customer_id: int | None) -> dict | None:
     return row
 
 
+def get_rateable(sid: str, customer_id: int | None, within_minutes: int = 30) -> dict | None:
+    """Newest handoff an agent closed in the last few minutes that the
+    customer has not rated yet (survives a mobile tab reload)."""
+    with DatabaseManager() as conn:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            """SELECT * FROM ncb_handoff_conversations
+               WHERE (session_id = %s OR (%s IS NOT NULL AND customer_id = %s))
+                 AND status = 'closed' AND closed_by = 'agent' AND rating IS NULL
+                 AND closed_at >= NOW() - INTERVAL %s MINUTE
+               ORDER BY id DESC LIMIT 1""",
+            (sid, customer_id, customer_id, within_minutes),
+        )
+        row = cur.fetchone()
+        cur.close()
+    return row
+
+
 def get_by_id(handoff_id: int) -> dict | None:
     with DatabaseManager() as conn:
         cur = conn.cursor(dictionary=True)

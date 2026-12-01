@@ -1022,6 +1022,8 @@
     }).catch(() => { readSentId = 0; });
   }
   document.addEventListener('visibilitychange', markSupportRead);
+  // Mobile browsers suspend background tabs (socket + timers): catch up on return.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && handoff) pollHandoff(); });
 
   function showAgentTyping() {
     const msgs = document.getElementById('messages');
@@ -1121,9 +1123,12 @@
   // Optional 1-5 star rating (+ comment) offered once after an agent closes the
   // chat. The customer can dismiss it with the ✕; nothing is stored then.
   const ratingPrompted = new Set();
+  const RATING_SKIPPED_KEY = 'npk_rating_skipped';
+  const ratingSkipped = (id) => { try { return (localStorage.getItem(RATING_SKIPPED_KEY) || '').split(',').includes(String(id)); } catch (e) { return false; } };
+  const rememberRatingSkipped = (id) => { try { localStorage.setItem(RATING_SKIPPED_KEY, (localStorage.getItem(RATING_SKIPPED_KEY) || '').split(',').filter(Boolean).slice(-9).concat(String(id)).join(',')); } catch (e) {} };
 
   function showRatingPrompt(handoffId) {
-    if (ratingPrompted.has(handoffId)) return;
+    if (ratingPrompted.has(handoffId) || ratingSkipped(handoffId)) return;
     ratingPrompted.add(handoffId);
 
     const msgs = document.getElementById('messages');
@@ -1158,7 +1163,7 @@
         submit.disabled = false;
       });
     });
-    row.querySelector('.rating-close').addEventListener('click', () => row.remove());
+    row.querySelector('.rating-close').addEventListener('click', () => { rememberRatingSkipped(handoffId); row.remove(); });
     submit.addEventListener('click', async () => {
       if (!value) return;
       submit.disabled = true;
@@ -1204,8 +1209,8 @@
         setHandoff(data.handoff);
         setAgentReadId(data.handoff.agent_last_read_id);
         markSupportRead();
-      } else if (trackedId) {
-        setHandoff(null);   // closed by the agent: NiaBot answers again
+      } else {
+        if (trackedId) setHandoff(null);   // closed by the agent: NiaBot answers again
         if (data.handoff && data.handoff.can_rate) showRatingPrompt(data.handoff.id);
       }
     } catch (e) {

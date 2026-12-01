@@ -139,6 +139,11 @@ def updates(sid: str, customer_id: int | None, handoff_id: int | None, after_id:
     if not handoff:
         handoff = repository.get_active(sid, customer_id)
     if not handoff:
+        # No active chat: still offer the rating for a chat an agent just closed
+        # (e.g. the customer's mobile tab was suspended/reloaded meanwhile).
+        rateable = repository.get_rateable(sid, customer_id)
+        if rateable:
+            return {"active": False, "handoff": {"id": rateable["id"], "status": "closed", "can_rate": True}, "messages": []}
         return {"active": False, "handoff": None, "messages": []}
 
     state = _state_of(handoff)
