@@ -152,6 +152,23 @@ def mark_customer_read(handoff_id: int, last_id: int) -> bool:
     return moved
 
 
+def save_rating(handoff_id: int, rating: int, comment: str | None) -> bool:
+    """Stores the customer's 1-5 rating once, on a handoff an agent closed.
+    False when it was already rated or is not closed by an agent."""
+    with DatabaseManager() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """UPDATE ncb_handoff_conversations
+               SET rating = %s, rating_comment = %s, rated_at = NOW()
+               WHERE id = %s AND status = 'closed' AND closed_by = 'agent' AND rating IS NULL""",
+            (rating, comment, handoff_id),
+        )
+        saved = cur.rowcount > 0
+        conn.commit()
+        cur.close()
+    return saved
+
+
 def queue_position(handoff: dict) -> int | None:
     """1-based position in the waiting queue (oldest first), None when not waiting."""
     if not handoff or handoff.get("status") != "waiting":

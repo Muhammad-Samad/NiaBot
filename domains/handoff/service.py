@@ -150,6 +150,10 @@ def updates(sid: str, customer_id: int | None, handoff_id: int | None, after_id:
             "poll_ms": POLL_INTERVAL_MS,
             # Newest message id the agent has on screen: customer bubbles up to it show "Seen".
             "agent_last_read_id": int(handoff.get("agent_last_read_id") or 0),
+            # Widget offers the optional star rating once an agent closed the chat.
+            "can_rate": handoff.get("status") == "closed"
+            and handoff.get("closed_by") == "agent"
+            and handoff.get("rating") is None,
         },
         "messages": repository.support_messages_after(handoff["id"], max(0, int(after_id or 0))),
         "realtime": realtime.client_config(),
@@ -177,6 +181,17 @@ def mark_read(handoff_id: int, sid: str, customer_id: int | None, last_id: int) 
             daemon=True,
         ).start()
     return moved
+
+
+def rate(handoff_id: int, sid: str, customer_id: int | None, rating: int, comment: str | None) -> bool | None:
+    """Optional 1-5 star rating after an agent closed the chat. Returns None
+    when the handoff is not this customer's, else whether it was saved (False:
+    already rated / not closed by an agent)."""
+    handoff = repository.get_by_id(handoff_id)
+    if not handoff or not _owned_by(handoff, sid, customer_id):
+        return None
+    comment = (comment or "").strip()[:1000] or None
+    return repository.save_rating(handoff_id, rating, comment)
 
 
 def can_access(handoff_id: int, sid: str, customer_id: int | None) -> bool:

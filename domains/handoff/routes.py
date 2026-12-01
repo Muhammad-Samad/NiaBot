@@ -9,6 +9,10 @@ POST /api/handoff/read      (json: sid, ct, device_id, handoff_id, last_id)
     The customer has the agent's messages on screen up to last_id: the
     agent sees "Seen" on their replies (sent only while the widget is visible).
 
+POST /api/handoff/rate      (json: sid, ct, device_id, handoff_id, rating 1-5, comment?)
+    Optional star rating after an agent closed the chat (stored once on
+    ncb_handoff_conversations; the widget lets the customer skip it).
+
 POST /api/handoff/ws-auth   (form: socket_id, channel_name, sid, ct, device_id)
     Reverb private-channel authorization for the widget's socket: the
     customer may only listen on private-handoff.{id} of their own handoff.
@@ -76,6 +80,33 @@ def read():
     if updated is None:
         return jsonify({"error": "Forbidden"}), 403
     return jsonify({"updated": updated})
+
+
+@handoff_bp.route("/rate", methods=["POST"])
+def rate():
+    data = request.get_json(silent=True) or {}
+    sid = (data.get("sid") or "").strip()
+    try:
+        handoff_id = int(data.get("handoff_id") or 0)
+        rating = int(data.get("rating") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid parameters"}), 400
+    if not sid or handoff_id <= 0 or not 1 <= rating <= 5:
+        return jsonify({"error": "Invalid parameters"}), 400
+    if not service.enabled():
+        return jsonify({"saved": False})
+
+    customer_key = memory_service.resolve_customer_key(data.get("device_id"), data.get("ct"))
+    customer_id = memory_service.customer_id_from_key(customer_key)
+    comment = data.get("comment")
+    try:
+        saved = service.rate(handoff_id, sid, customer_id, rating, comment if isinstance(comment, str) else None)
+    except Exception as e:
+        logger.error(f"Handoff rating failed (sid={sid}): {e}")
+        return jsonify({"error": "unavailable"}), 503
+    if saved is None:
+        return jsonify({"error": "Forbidden"}), 403
+    return jsonify({"saved": saved})
 
 
 @handoff_bp.route("/ws-auth", methods=["POST"])

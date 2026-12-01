@@ -283,6 +283,20 @@
     border-top: 1px solid #BFE3CF;
   }
   .handoff-banner[hidden] { display: none; }
+  .rating-card {
+    position: relative; width: min(320px, 90%); padding: 14px 16px; text-align: center;
+    background: var(--neutral-card); border: 1px solid var(--neutral-border);
+    border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+  }
+  .rating-title { font-size: 13px; font-weight: 600; margin: 0 14px 8px; }
+  .rating-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; cursor: pointer; color: var(--text-muted); font-size: 14px; }
+  .rating-stars { display: flex; justify-content: center; gap: 4px; }
+  .rating-star { border: 0; background: none; cursor: pointer; font-size: 28px; line-height: 1; color: var(--neutral-border); }
+  .rating-star.on { color: #F5A623; }
+  .rating-comment { width: 100%; margin-top: 8px; padding: 6px 8px; font: inherit; font-size: 12.5px; border: 1px solid var(--neutral-border); border-radius: var(--radius-sm); resize: none; }
+  .rating-comment[hidden], .rating-submit[hidden] { display: none; }
+  .rating-submit { margin-top: 8px; padding: 6px 18px; border: 0; border-radius: var(--radius-sm); background: var(--brand-red); color: #fff; font-size: 13px; cursor: pointer; }
+  .rating-submit:disabled { opacity: .6; cursor: default; }
   .handoff-banner .dot {
     width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
     background: var(--accent-green); animation: handoffPulse 1.4s ease-in-out infinite;
@@ -1104,6 +1118,69 @@
     }
   }
 
+  // Optional 1-5 star rating (+ comment) offered once after an agent closes the
+  // chat. The customer can dismiss it with the ✕; nothing is stored then.
+  const ratingPrompted = new Set();
+
+  function showRatingPrompt(handoffId) {
+    if (ratingPrompted.has(handoffId)) return;
+    ratingPrompted.add(handoffId);
+
+    const msgs = document.getElementById('messages');
+    const row = document.createElement('div');
+    row.className = 'msg-row system';
+    row.innerHTML = `<div class="rating-card">
+        <button type="button" class="rating-close" aria-label="Skip rating" title="Skip">✕</button>
+        <div class="rating-title">How was your chat with Customer Support?</div>
+        <div class="rating-stars" role="radiogroup" aria-label="Rating">
+          ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="rating-star" data-v="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}
+        </div>
+        <textarea class="rating-comment" maxlength="1000" rows="2" placeholder="Add a comment (optional)" hidden></textarea>
+        <button type="button" class="rating-submit" disabled hidden>Submit</button>
+      </div>`;
+    msgs.appendChild(row);
+    msgs.scrollTop = msgs.scrollHeight;
+
+    const stars = [...row.querySelectorAll('.rating-star')];
+    const comment = row.querySelector('.rating-comment');
+    const submit = row.querySelector('.rating-submit');
+    let value = 0;
+    const paint = (n) => stars.forEach(s => s.classList.toggle('on', Number(s.dataset.v) <= n));
+
+    stars.forEach(s => {
+      s.addEventListener('mouseenter', () => paint(Number(s.dataset.v)));
+      s.addEventListener('mouseleave', () => paint(value));
+      s.addEventListener('click', () => {
+        value = Number(s.dataset.v);
+        paint(value);
+        comment.hidden = false;
+        submit.hidden = false;
+        submit.disabled = false;
+      });
+    });
+    row.querySelector('.rating-close').addEventListener('click', () => row.remove());
+    submit.addEventListener('click', async () => {
+      if (!value) return;
+      submit.disabled = true;
+      try {
+        const res = await fetch('/api/handoff/rate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sid: sessionId, device_id: deviceId, ct: customerToken || undefined,
+            handoff_id: handoffId, rating: value, comment: comment.value.trim(),
+          }),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        row.querySelector('.rating-card').innerHTML = '<div class="rating-title">Thank you for your feedback! ⭐</div>';
+        setTimeout(() => row.remove(), 4000);
+      } catch (e) {
+        submit.disabled = false;
+        submit.textContent = 'Retry';
+      }
+    });
+  }
+
   // Polls only while the socket is down; a no-op while it is connected.
   function scheduleFallbackPoll(delay) {
     clearTimeout(handoffTimer);
@@ -1129,6 +1206,7 @@
         markSupportRead();
       } else if (trackedId) {
         setHandoff(null);   // closed by the agent: NiaBot answers again
+        if (data.handoff && data.handoff.can_rate) showRatingPrompt(data.handoff.id);
       }
     } catch (e) {
       // Keep trying while the chat is with support; a blip must not drop it.
