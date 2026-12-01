@@ -162,6 +162,10 @@ def _start_handoff(sid, conversation_id, customer_key, customer_id, user_msg, re
     if not handoff_service.enabled():
         return None
     try:
+        # Outside support hours: no handoff, NiaBot explains when agents are available.
+        closed = handoff_service.after_hours_response(sid, conversation_id, customer_id, user_msg, reason, ai_answer)
+        if closed:
+            return closed
         return handoff_service.start(
             sid, conversation_id, customer_key, customer_id, user_msg, reason, detail, ai_answer,
         )

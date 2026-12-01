@@ -28,6 +28,14 @@ OPS_REQUEST_TIMEOUT = float(os.getenv("OPS_REQUEST_TIMEOUT", "4"))
 # agent's display name only.
 OPS_USERS_TABLE = os.getenv("OPS_USERS_TABLE", "nop_users").strip()
 
+# Customer Support working hours (24h "HH:MM", in HANDOFF_SUPPORT_TIMEZONE).
+# Outside them NiaBot does not queue a handoff: it tells the customer when
+# support is available instead. Leave BOTH empty for 24/7. A window that
+# crosses midnight (e.g. 18:00-02:00) is supported.
+HANDOFF_SUPPORT_START = os.getenv("HANDOFF_SUPPORT_START", "09:00").strip()
+HANDOFF_SUPPORT_END = os.getenv("HANDOFF_SUPPORT_END", "23:00").strip()
+HANDOFF_SUPPORT_TIMEZONE = os.getenv("HANDOFF_SUPPORT_TIMEZONE", "Asia/Karachi").strip()
+
 # How often the chat widget polls for agent replies while a handoff is active
 # AND the realtime socket is not connected (fallback only).
 POLL_INTERVAL_MS = int(os.getenv("HANDOFF_POLL_INTERVAL_MS", "3000"))

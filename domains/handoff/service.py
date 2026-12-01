@@ -17,11 +17,15 @@ import hashlib
 import hmac
 import threading
 import time
+from datetime import datetime, time as dtime, timedelta, timezone
 
 import requests
 
 from config.handoff import (
     HANDOFF_ENABLED,
+    HANDOFF_SUPPORT_END,
+    HANDOFF_SUPPORT_START,
+    HANDOFF_SUPPORT_TIMEZONE,
     NIABOT_HANDOFF_SECRET,
     OPS_BASE_URL,
     OPS_REQUEST_TIMEOUT,
@@ -48,6 +52,104 @@ CONNECTING_TEXT = "An agent will reply to you here in a moment."
 
 def enabled() -> bool:
     return HANDOFF_ENABLED
+
+
+# ─── Support working hours ────────────────────────────────────────────────────
+def _parse_hhmm(value: str) -> dtime | None:
+    try:
+        hour, minute = value.split(":")
+        return dtime(int(hour), int(minute))
+    except (ValueError, AttributeError):
+        return None
+
+
+def _support_window() -> tuple[dtime, dtime] | None:
+    """(start, end) from the env, None = open 24/7 (unset or invalid)."""
+    start, end = _parse_hhmm(HANDOFF_SUPPORT_START), _parse_hhmm(HANDOFF_SUPPORT_END)
+    if start is None or end is None or start == end:
+        if HANDOFF_SUPPORT_START or HANDOFF_SUPPORT_END:
+            logger.warning("HANDOFF_SUPPORT_START/END invalid or equal - treating support as available 24/7")
+        return None
+    return start, end
+
+
+def _now_local() -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo(HANDOFF_SUPPORT_TIMEZONE))
+    except Exception:
+        logger.warning(f"Unknown timezone {HANDOFF_SUPPORT_TIMEZONE!r}, using UTC+5")
+        return datetime.now(timezone(timedelta(hours=5)))
+
+
+def support_open(now: datetime | None = None) -> bool:
+    """Whether Customer Support is staffed right now (HANDOFF_SUPPORT_* env)."""
+    window = _support_window()
+    if window is None:
+        return True
+    start, end = window
+    current = (now or _now_local()).time().replace(second=0, microsecond=0)
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end   # crosses midnight
+
+
+def _clock(value: dtime) -> str:
+    return value.strftime("%I:%M %p").lstrip("0")
+
+
+def _hours_label() -> str:
+    start, end = _support_window()
+    return f"{_clock(start)} to {_clock(end)}"
+
+
+def after_hours_response(sid: str, conversation_id: str, customer_id: int | None, user_msg: str,
+                         reason: str, ai_answer: str | None) -> dict | None:
+    """When support is closed: no handoff is queued, NiaBot stays in charge and
+    tells the customer when agents are available. Returns the /api/chat
+    response (mode "ai"), or None while support is open."""
+    if support_open():
+        return None
+
+    hours = _hours_label()
+    if reason == detector.CUSTOMER_REQUEST:
+        text = (
+            f"I understand you'd like to speak with a support agent. Our Customer Support team is available "
+            f"daily from {hours}, and it's currently outside these hours. Please message us again during "
+            f"that time and an agent will be happy to help. In the meantime, I can still help you with "
+            f"orders, products and general questions."
+        )
+    elif reason == detector.TECHNICAL_FAILURE:
+        text = (
+            f"Sorry, I ran into a problem while handling your request. Our Customer Support team is available "
+            f"daily from {hours} and is currently offline, so please try again in a little while or contact "
+            f"us during those hours."
+        )
+    else:
+        preface = detector.strip_support_contact(ai_answer or "", reason)
+        text = (
+            (f"{preface}\n\n" if preface else "")
+            + f"This needs help from our Customer Support team, who are available daily from {hours} and are "
+            f"currently offline. Please reach out again during those hours and an agent will assist you. "
+            f"I'm still here for anything else I can help with."
+        )
+
+    logger.info(f"Handoff skipped, support closed: reason={reason} sid={sid}")
+    chat_repository.save_conversation_message(
+        sid, conversation_id, "user", user_msg, domain=DOMAIN, customer_id=customer_id,
+    )
+    chat_repository.save_conversation_message(
+        sid, conversation_id, "assistant", text, domain=DOMAIN, customer_id=customer_id,
+    )
+    return {
+        "answer": text,
+        "sid": sid,
+        "conversation_id": conversation_id,
+        "products": [],
+        "cart_action": None,
+        "mode": "ai",
+    }
 
 
 def detect(result: dict) -> tuple[str, str] | None:
