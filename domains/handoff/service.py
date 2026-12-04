@@ -48,6 +48,12 @@ QUEUE_TEXT = (
     "Please stay in this chat; an agent will reply here as soon as possible."
 )
 CONNECTING_TEXT = "An agent will reply to you here in a moment."
+# Customer asked for a human while live chat support is switched off (HANDOFF_ENABLED=false).
+UNAVAILABLE_TEXT = (
+    "I'm sorry, our Customer Support chat service is not available right now. We apologize for the "
+    "inconvenience. If it's urgent, you can reach our Customer Support team directly at "
+    "(021) 111-624-333, and they'll be happy to assist you further."
+)
 
 
 def enabled() -> bool:
@@ -68,7 +74,9 @@ def _support_window() -> tuple[dtime, dtime] | None:
     start, end = _parse_hhmm(HANDOFF_SUPPORT_START), _parse_hhmm(HANDOFF_SUPPORT_END)
     if start is None or end is None or start == end:
         if HANDOFF_SUPPORT_START or HANDOFF_SUPPORT_END:
-            logger.warning("HANDOFF_SUPPORT_START/END invalid or equal - treating support as available 24/7")
+            logger.warning(
+                "HANDOFF_SUPPORT_START/END invalid or equal - treating support as available 24/7"
+            )
         return None
     return start, end
 
@@ -92,7 +100,7 @@ def support_open(now: datetime | None = None) -> bool:
     current = (now or _now_local()).time().replace(second=0, microsecond=0)
     if start < end:
         return start <= current < end
-    return current >= start or current < end   # crosses midnight
+    return current >= start or current < end  # crosses midnight
 
 
 def _clock(value: dtime) -> str:
@@ -104,8 +112,14 @@ def _hours_label() -> str:
     return f"{_clock(start)} to {_clock(end)}"
 
 
-def after_hours_response(sid: str, conversation_id: str, customer_id: int | None, user_msg: str,
-                         reason: str, ai_answer: str | None) -> dict | None:
+def after_hours_response(
+    sid: str,
+    conversation_id: str,
+    customer_id: int | None,
+    user_msg: str,
+    reason: str,
+    ai_answer: str | None,
+) -> dict | None:
     """When support is closed: no handoff is queued, NiaBot stays in charge and
     tells the customer when agents are available. Returns the /api/chat
     response (mode "ai"), or None while support is open."""
@@ -136,11 +150,37 @@ def after_hours_response(sid: str, conversation_id: str, customer_id: int | None
         )
 
     logger.info(f"Handoff skipped, support closed: reason={reason} sid={sid}")
+    return _ai_reply(sid, conversation_id, customer_id, user_msg, text)
+
+
+def unavailable_response(
+    sid: str, conversation_id: str, customer_id: int | None, user_msg: str
+) -> dict:
+    """Customer asked for an agent while handoff is disabled: fixed apology
+    with the helpline instead of the AI's own wording."""
+    logger.info(f"Handoff disabled, customer asked for an agent: sid={sid}")
+    return _ai_reply(sid, conversation_id, customer_id, user_msg, UNAVAILABLE_TEXT)
+
+
+def _ai_reply(
+    sid: str, conversation_id: str, customer_id: int | None, user_msg: str, text: str
+) -> dict:
+    """Stores the turn and returns a plain NiaBot (mode "ai") /api/chat response."""
     chat_repository.save_conversation_message(
-        sid, conversation_id, "user", user_msg, domain=DOMAIN, customer_id=customer_id,
+        sid,
+        conversation_id,
+        "user",
+        user_msg,
+        domain=DOMAIN,
+        customer_id=customer_id,
     )
     chat_repository.save_conversation_message(
-        sid, conversation_id, "assistant", text, domain=DOMAIN, customer_id=customer_id,
+        sid,
+        conversation_id,
+        "assistant",
+        text,
+        domain=DOMAIN,
+        customer_id=customer_id,
     )
     return {
         "answer": text,
@@ -153,9 +193,12 @@ def after_hours_response(sid: str, conversation_id: str, customer_id: int | None
 
 
 def detect(result: dict) -> tuple[str, str] | None:
-    if not HANDOFF_ENABLED:
+    trigger = detector.detect(result)
+    if not HANDOFF_ENABLED and (not trigger or trigger[0] != detector.CUSTOMER_REQUEST):
+        # Disabled: only an explicit "talk to an agent" request is reported,
+        # so the customer gets the "chat support unavailable" reply.
         return None
-    return detector.detect(result)
+    return trigger
 
 
 def find_active(sid: str, customer_id: int | None) -> dict | None:
@@ -169,21 +212,39 @@ def find_active(sid: str, customer_id: int | None) -> dict | None:
         return None
 
 
-def start(sid: str, conversation_id: str, customer_key: str | None, customer_id: int | None,
-          user_msg: str, reason: str, detail: str | None, ai_answer: str | None) -> dict:
+def start(
+    sid: str,
+    conversation_id: str,
+    customer_key: str | None,
+    customer_id: int | None,
+    user_msg: str,
+    reason: str,
+    detail: str | None,
+    ai_answer: str | None,
+) -> dict:
     """Queues the handoff and returns the /api/chat response. Raises when the
     handoff can't be stored - the caller then falls back to NiaBot's reply."""
-    handoff, created = repository.create(sid, conversation_id, customer_id, customer_key, reason, detail)
+    handoff, created = repository.create(
+        sid, conversation_id, customer_id, customer_key, reason, detail
+    )
     if not handoff:
         raise RuntimeError("Handoff could not be created")
     if not created:
         # Already with support (concurrent request) - behave like a paused-AI turn.
         return customer_message(handoff, sid, conversation_id, user_msg, customer_id)
 
-    logger.info(f"Handoff queued: id={handoff['id']} reason={reason} sid={sid} customer_id={customer_id}")
+    logger.info(
+        f"Handoff queued: id={handoff['id']} reason={reason} sid={sid} customer_id={customer_id}"
+    )
 
     chat_repository.save_conversation_message(
-        sid, conversation_id, "user", user_msg, domain=DOMAIN, customer_id=customer_id, handoff_id=handoff["id"],
+        sid,
+        conversation_id,
+        "user",
+        user_msg,
+        domain=DOMAIN,
+        customer_id=customer_id,
+        handoff_id=handoff["id"],
     )
     repository.touch_customer_message(handoff["id"])
 
@@ -201,16 +262,34 @@ def start(sid: str, conversation_id: str, customer_key: str | None, customer_id:
     answer = "\n\n".join(parts)
 
     chat_repository.save_conversation_message(
-        sid, conversation_id, "assistant", answer, domain=DOMAIN, customer_id=customer_id, handoff_id=handoff["id"],
+        sid,
+        conversation_id,
+        "assistant",
+        answer,
+        domain=DOMAIN,
+        customer_id=customer_id,
+        handoff_id=handoff["id"],
     )
 
     return _response(answer, sid, conversation_id, handoff["id"], state)
 
 
-def customer_message(handoff: dict, sid: str, conversation_id: str, user_msg: str, customer_id: int | None) -> dict:
+def customer_message(
+    handoff: dict,
+    sid: str,
+    conversation_id: str,
+    user_msg: str,
+    customer_id: int | None,
+) -> dict:
     """The AI stays silent while a human owns the conversation."""
     message_id = chat_repository.save_conversation_message(
-        sid, conversation_id, "user", user_msg, domain=DOMAIN, customer_id=customer_id, handoff_id=handoff["id"],
+        sid,
+        conversation_id,
+        "user",
+        user_msg,
+        domain=DOMAIN,
+        customer_id=customer_id,
+        handoff_id=handoff["id"],
     )
     repository.touch_customer_message(handoff["id"])
     if handoff.get("agent_id"):
@@ -220,7 +299,11 @@ def customer_message(handoff: dict, sid: str, conversation_id: str, user_msg: st
             target=realtime.publish,
             args=(
                 [realtime.agent_channel(handoff["agent_id"])],
-                {"handoff_id": handoff["id"], "type": "message", "status": handoff.get("status")},
+                {
+                    "handoff_id": handoff["id"],
+                    "type": "message",
+                    "status": handoff.get("status"),
+                },
             ),
             daemon=True,
         ).start()
@@ -230,7 +313,9 @@ def customer_message(handoff: dict, sid: str, conversation_id: str, user_msg: st
     return response
 
 
-def updates(sid: str, customer_id: int | None, handoff_id: int | None, after_id: int) -> dict:
+def updates(
+    sid: str, customer_id: int | None, handoff_id: int | None, after_id: int
+) -> dict:
     """Widget polling. Returns the active (or the asked-for, just closed)
     handoff with agent/system messages newer than after_id."""
     handoff = None
@@ -245,7 +330,11 @@ def updates(sid: str, customer_id: int | None, handoff_id: int | None, after_id:
         # (e.g. the customer's mobile tab was suspended/reloaded meanwhile).
         rateable = repository.get_rateable(sid, customer_id)
         if rateable:
-            return {"active": False, "handoff": {"id": rateable["id"], "status": "closed", "can_rate": True}, "messages": []}
+            return {
+                "active": False,
+                "handoff": {"id": rateable["id"], "status": "closed", "can_rate": True},
+                "messages": [],
+            }
         return {"active": False, "handoff": None, "messages": []}
 
     state = _state_of(handoff)
@@ -262,12 +351,16 @@ def updates(sid: str, customer_id: int | None, handoff_id: int | None, after_id:
             and handoff.get("closed_by") == "agent"
             and handoff.get("rating") is None,
         },
-        "messages": repository.support_messages_after(handoff["id"], max(0, int(after_id or 0))),
+        "messages": repository.support_messages_after(
+            handoff["id"], max(0, int(after_id or 0))
+        ),
         "realtime": realtime.client_config(),
     }
 
 
-def mark_read(handoff_id: int, sid: str, customer_id: int | None, last_id: int) -> bool | None:
+def mark_read(
+    handoff_id: int, sid: str, customer_id: int | None, last_id: int
+) -> bool | None:
     """The customer has the agent's messages on screen up to last_id. Moves
     customer_last_read_id forward and tells the agent's screen ("Seen").
     Returns None when the handoff is not this customer's, else whether the
@@ -283,14 +376,20 @@ def mark_read(handoff_id: int, sid: str, customer_id: int | None, last_id: int) 
             target=realtime.publish,
             args=(
                 [realtime.agent_channel(handoff["agent_id"])],
-                {"handoff_id": handoff_id, "type": "read", "status": handoff.get("status")},
+                {
+                    "handoff_id": handoff_id,
+                    "type": "read",
+                    "status": handoff.get("status"),
+                },
             ),
             daemon=True,
         ).start()
     return moved
 
 
-def rate(handoff_id: int, sid: str, customer_id: int | None, rating: int, comment: str | None) -> bool | None:
+def rate(
+    handoff_id: int, sid: str, customer_id: int | None, rating: int, comment: str | None
+) -> bool | None:
     """Optional 1-5 star rating after an agent closed the chat. Returns None
     when the handoff is not this customer's, else whether it was saved (False:
     already rated / not closed by an agent)."""
@@ -317,12 +416,18 @@ def _state_of(handoff: dict) -> dict:
     status = handoff.get("status")
     return {
         "status": status,
-        "queue_position": repository.queue_position(handoff) if status == "waiting" else None,
-        "agent_name": repository.agent_name(handoff.get("agent_id")) if status == "open" else None,
+        "queue_position": (
+            repository.queue_position(handoff) if status == "waiting" else None
+        ),
+        "agent_name": (
+            repository.agent_name(handoff.get("agent_id")) if status == "open" else None
+        ),
     }
 
 
-def _response(answer: str, sid: str, conversation_id: str, handoff_id: int, state: dict) -> dict:
+def _response(
+    answer: str, sid: str, conversation_id: str, handoff_id: int, state: dict
+) -> dict:
     return {
         "answer": answer,
         "sid": sid,
@@ -343,7 +448,9 @@ def _request_assignment(handoff: dict) -> dict:
         path = f"/niabot/handoffs/{handoff['id']}/assign"
         timestamp = str(int(time.time()))
         signature = hmac.new(
-            NIABOT_HANDOFF_SECRET.encode(), f"{timestamp}.{path}".encode(), hashlib.sha256
+            NIABOT_HANDOFF_SECRET.encode(),
+            f"{timestamp}.{path}".encode(),
+            hashlib.sha256,
         ).hexdigest()
         try:
             res = requests.post(
@@ -362,11 +469,17 @@ def _request_assignment(handoff: dict) -> dict:
                     "queue_position": data.get("queue_position"),
                     "agent_name": data.get("agent_name"),
                 }
-            logger.warning(f"naheedopsv2 assign call failed: HTTP {res.status_code} (handoff={handoff['id']})")
+            logger.warning(
+                f"naheedopsv2 assign call failed: HTTP {res.status_code} (handoff={handoff['id']})"
+            )
         except Exception as e:
-            logger.warning(f"naheedopsv2 assign call failed: {e} (handoff={handoff['id']})")
+            logger.warning(
+                f"naheedopsv2 assign call failed: {e} (handoff={handoff['id']})"
+            )
     else:
-        logger.warning("OPS_BASE_URL / NIABOT_HANDOFF_SECRET not set - handoff waits for the ops scheduler")
+        logger.warning(
+            "OPS_BASE_URL / NIABOT_HANDOFF_SECRET not set - handoff waits for the ops scheduler"
+        )
 
     fresh = repository.get_by_id(handoff["id"]) or handoff
     return _state_of(fresh)

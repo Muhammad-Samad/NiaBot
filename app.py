@@ -159,9 +159,13 @@ def chat():
 def _start_handoff(sid, conversation_id, customer_key, customer_id, user_msg, reason, detail, ai_answer):
     """Queues a human-support handoff and returns the /api/chat payload, or
     None when handoff is disabled/unavailable (NiaBot's own reply is used)."""
-    if not handoff_service.enabled():
-        return None
     try:
+        if not handoff_service.enabled():
+            # Live chat support switched off: an explicit request for an agent
+            # gets a fixed "unavailable" reply; everything else keeps NiaBot's reply.
+            if reason == handoff_detector.CUSTOMER_REQUEST:
+                return handoff_service.unavailable_response(sid, conversation_id, customer_id, user_msg)
+            return None
         # Outside support hours: no handoff, NiaBot explains when agents are available.
         closed = handoff_service.after_hours_response(sid, conversation_id, customer_id, user_msg, reason, ai_answer)
         if closed:
