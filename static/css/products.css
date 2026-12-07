@@ -1,11 +1,11 @@
 /* Product cards under a bot reply: a horizontal carousel.
    Two cards are fully visible and ~10% of the third peeks in from the
    right, hinting that the row scrolls. Each card is vertical:
-   image → name → price → category → Add / View button. */
+   image → name → price → Add / View button. */
 
 /* A bubble carrying products gets a fixed width (instead of shrinking to
    its text) so the carousel has a width to divide between the cards. */
-.bubble.has-products { width: 100%; max-width: 480px; min-width: 0; }
+.bubble.has-products { width: 85%; max-width: 408px; min-width: 0; }   /* 15% narrower than the full row */
 
 .product-carousel { position: relative; margin-top: 10px; }
 
@@ -64,7 +64,6 @@
   overflow-wrap: anywhere;      /* full name, wrapped - never cut off */
 }
 .product-price { font-size: 13px; font-weight: 700; color: var(--brand-red); }
-.product-cat { font-size: 11px; color: var(--text-muted); }
 
 .add-btn {
   width: 100%;

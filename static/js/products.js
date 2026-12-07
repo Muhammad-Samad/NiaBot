@@ -5,7 +5,7 @@ function formatPrice(price) {
   return 'Rs. ' + Number(price).toLocaleString('en-PK', { minimumFractionDigits: 2 });
 }
 
-// One vertical card: image → name → price → category → Add / View button.
+// One vertical card: image → name → price → Add / View button.
 function productCardHtml(p) {
   const imgHtml = p.image_url
     ? `<img class="product-img" src="${escapeAttr(p.image_url)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
@@ -16,7 +16,6 @@ function productCardHtml(p) {
       ${imgHtml}
       <div class="product-name" dir="auto" title="${escapeAttr(p.product_name)}">${escapeHtml(p.display_name || p.product_name)}</div>
       ${p.price ? `<div class="product-price">${formatPrice(p.price)}</div>` : ''}
-      ${p.category ? `<div class="product-cat">${escapeHtml(p.category.split(', ')[0]).replace(/&#39;/g, "'")}</div>` : ''}
       ${productButtonHtml(p)}
     </div>`;
 }
