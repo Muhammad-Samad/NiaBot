@@ -1,0 +1,4 @@
+{# Stylesheets - order matters: embed.css overrides the rest. #}
+{% for css in ["base", "topbar", "welcome", "chat", "support", "interactive", "products", "embed"] %}
+<link rel="stylesheet" href="{{ asset_url('css/' ~ css ~ '.css') }}">
+{% endfor %}

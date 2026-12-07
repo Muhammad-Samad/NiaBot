@@ -1,0 +1,11 @@
+/* Embedded mode (inside the niabot-widget.js iframe). Loaded last so it overrides. */
+
+body.embed .topbar { padding: 0 10px 0 14px; gap: 8px; height: 52px; }
+body.embed .topbar-logo { font-size: 18px; }
+body.embed .topbar-logo span { display: none; }
+body.embed .topbar-right { gap: 6px; }
+body.embed .cart-btn { padding: 5px 9px; font-size: 12px; }
+body.embed .btn-label { display: none; }
+body.embed .messages { padding: 14px; }
+body.embed .welcome-box { max-width: 100%; padding: 18px 14px; }
+body.embed .toast { white-space: normal; max-width: calc(100% - 32px); text-align: center; }

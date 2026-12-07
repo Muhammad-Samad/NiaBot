@@ -1,0 +1,114 @@
+/* Product cards under a bot reply: a horizontal carousel.
+   Two cards are fully visible and ~10% of the third peeks in from the
+   right, hinting that the row scrolls. Each card is vertical:
+   image → name → price → category → Add / View button. */
+
+/* A bubble carrying products gets a fixed width (instead of shrinking to
+   its text) so the carousel has a width to divide between the cards. */
+.bubble.has-products { width: 100%; max-width: 480px; min-width: 0; }
+
+.product-carousel { position: relative; margin-top: 10px; }
+
+.product-grid {
+  --card-gap: 10px;
+  display: grid;
+  grid-auto-flow: column;
+  /* 2 full cards + 2 gaps + 0.1 of a card = 100% of the row */
+  grid-auto-columns: calc((100% - 2 * var(--card-gap)) / 2.1);
+  gap: var(--card-gap);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 6px;          /* room for the scrollbar */
+  scrollbar-width: thin;
+  scrollbar-color: var(--neutral-border) transparent;
+}
+.product-grid::-webkit-scrollbar { height: 4px; }
+.product-grid::-webkit-scrollbar-thumb { background: var(--neutral-border); border-radius: 4px; }
+
+.product-card {
+  scroll-snap-align: start;
+  min-width: 0;
+  background: var(--neutral-card);
+  border: 1px solid var(--neutral-border);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.product-card:hover { border-color: var(--brand-red); box-shadow: var(--shadow-sm); }
+
+.product-img,
+.product-img-placeholder {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  margin-bottom: 4px;
+}
+.product-img { object-fit: contain; display: block; }
+.product-img-placeholder {
+  background: var(--neutral-bg);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 32px;
+}
+
+.product-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;      /* full name, wrapped - never cut off */
+}
+.product-price { font-size: 13px; font-weight: 700; color: var(--brand-red); }
+.product-cat { font-size: 11px; color: var(--text-muted); }
+
+.add-btn {
+  width: 100%;
+  text-align: center;
+  background: var(--brand-red);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s;
+}
+.product-card .add-btn { margin-top: auto; }   /* pinned to the bottom: buttons line up across cards */
+.product-card > :nth-last-child(2) { margin-bottom: 4px; }   /* breathing room above the button */
+.add-btn:hover { background: var(--brand-red-dk); }
+.add-btn:disabled { opacity: .7; cursor: default; }
+.add-btn.added, .add-btn.added:hover { background: var(--accent-green); }
+/* "View" link: beat .bubble.bot a (red link colour = invisible on the red button) */
+.bubble.bot a.add-btn { color: #fff; text-decoration: none; display: block; word-break: normal; }
+
+/* Prev / next arrows - only on devices with a mouse (touch users swipe),
+   and only while there is more to scroll that way (see products.js). */
+.carousel-nav {
+  position: absolute;
+  top: 38%;
+  transform: translateY(-50%);
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--neutral-border);
+  background: rgba(255,255,255,.95);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 16px; line-height: 1;
+  cursor: pointer;
+  display: none;
+  align-items: center; justify-content: center;
+  z-index: 1;
+}
+.carousel-nav:hover { border-color: var(--brand-red); color: var(--brand-red); }
+.carousel-nav.prev { left: -8px; }
+.carousel-nav.next { right: -8px; }
+@media (hover: hover) {
+  .carousel-nav:not([hidden]) { display: flex; }
+}

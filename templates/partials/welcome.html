@@ -1,0 +1,25 @@
+{# Welcome screen - removed by appendMessage() once the chat starts.
+   The menu is filled by static/js/welcome.js (buildMenuGrid). #}
+<div class="welcome-box" id="welcome">
+  <div class="icon">🛍️</div>
+  <h2>Hi, I'm NiaBot 👋</h2>
+  <div class="tagline">Naheed Intelligent Assistant</div>
+  <p>I can help you shop for groceries, household items, personal care and more — or sort out an existing order.</p>
+  <div class="welcome-back" id="welcome-back" hidden></div>
+
+  <div class="menu-section">
+    <div class="menu-section-title">Need help with an order?</div>
+    <div class="menu-grid" id="menu-grid"></div>
+  </div>
+
+  <div class="menu-section">
+    <div class="menu-section-title">Or browse popular categories</div>
+    <div class="welcome-chips">
+      <span class="chip" onclick="sendChip(this)">Fresh dairy products</span>
+      <span class="chip" onclick="sendChip(this)">Cooking oils</span>
+      <span class="chip" onclick="sendChip(this)">Detergents & cleaning</span>
+      <span class="chip" onclick="sendChip(this)">Tea & coffee</span>
+    </div>
+    <p class="welcome-hint">Tip: just chat naturally — e.g. "gift ideas for my son", then "he is 25".</p>
+  </div>
+</div>

@@ -1,0 +1,20 @@
+{# Top bar: logo, NiaBot badge, New Chat, host-cart badge, widget close (embed only). #}
+<div class="topbar">
+  <div class="topbar-logo">Naheed<span>.pk</span></div>
+  <div class="topbar-bot" title="Naheed Intelligent Assistant">
+    <span class="topbar-bot-dot"></span> NiaBot
+  </div>
+  <div class="topbar-right">
+    <button class="cart-btn" title="Start a new conversation" onclick="resetConversation()">
+      ↻<span class="btn-label"> New Chat</span>
+    </button>
+    <!-- Count of the HOST website's cart (shown only when embedded on a site
+         that can take "+ Add"); display only, not clickable. -->
+    <div class="cart-btn cart-badge" id="cart-badge" role="status" title="Items in your cart" hidden>
+      🛒<span class="btn-label"> Cart</span> <span class="cart-count" id="cart-count">0</span>
+    </div>
+    {% if embed %}
+    <button class="widget-close-btn" title="Minimize chat" aria-label="Minimize chat" onclick="closeWidget()">✕</button>
+    {% endif %}
+  </div>
+</div>

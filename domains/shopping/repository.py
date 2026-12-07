@@ -8,7 +8,7 @@ fallback id app.py mints when no domain produced one). `customer_id` is the
 numeric Naheed customer id of a verified logged-in customer, else NULL.
 
 There is no cart here: product cards add straight to the host website's
-(Magento) cart through static/niabot-widget.js - see templates/index.html.
+(Magento) cart through static/niabot-widget.js - see static/js/host-cart.js.
 
 Ported from npk_shopping_chatbot/app.py's inline DB helpers, adapted to use
 the shared connection pool (database/connection.py, originally from the

@@ -1,0 +1,15 @@
+{# Plain (non-module) scripts sharing one global scope, so inline onclick=""
+   handlers can call their functions. Order matters: main.js starts the page
+   and must come last. #}
+<script src="{{ asset_url('js/utils.js') }}"></script>         {# escapeHtml, renderText, showToast, autoResize #}
+<script src="{{ asset_url('js/session.js') }}"></script>       {# sessionId, deviceId, customerToken, New Chat #}
+<script src="{{ asset_url('js/host-cart.js') }}"></script>     {# host website cart bridge #}
+<script src="{{ asset_url('js/products.js') }}"></script>      {# product carousel + Add / View #}
+<script src="{{ asset_url('js/messages.js') }}"></script>      {# appendMessage #}
+<script src="{{ asset_url('js/options.js') }}"></script>       {# numbered options, item picker, renderBotContent #}
+<script src="{{ asset_url('js/image-upload.js') }}"></script>  {# complaint image upload panel #}
+<script src="{{ asset_url('js/welcome.js') }}"></script>       {# welcome menu, chips, welcome back #}
+<script src="{{ asset_url('js/handoff.js') }}"></script>       {# human support #}
+<script src="{{ asset_url('js/realtime.js') }}"></script>      {# Reverb socket #}
+<script src="{{ asset_url('js/chat.js') }}"></script>          {# postChatMessage / sendMessage #}
+<script src="{{ asset_url('js/main.js') }}"></script>          {# initPage #}

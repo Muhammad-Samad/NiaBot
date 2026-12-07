@@ -4,7 +4,7 @@ makes the combined app a single conversation instead of separate bots bolted
 together behind separate endpoints.
 
 The numbered menu (see router/menu.py) is shown to the user client-side, by
-templates/index.html's welcome screen, not sent as a chat turn — so every
+the welcome screen (static/js/welcome.js), not sent as a chat turn — so every
 real message, including the first one of a session, reaches this router and
 is handled on its own merits instead of being swallowed by a canned greeting.
 

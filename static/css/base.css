@@ -1,0 +1,85 @@
+/* Design tokens, reset, page layout and toast. */
+
+/* ─── Design Tokens ─── */
+:root {
+  --brand-red:     #C8102E;
+  --brand-red-dk:  #9E0C22;
+  --brand-red-lt:  #F5E6E9;
+  --neutral-bg:    #F7F7F8;
+  --neutral-card:  #FFFFFF;
+  --neutral-border:#E2E4E9;
+  --text-primary:  #1A1A2E;
+  --text-secondary:#5A5F72;
+  --text-muted:    #9EA3B5;
+  --accent-green:  #1C7C4B;
+  --accent-green-lt:#E6F4ED;
+  --radius-sm:     6px;
+  --radius-md:     12px;
+  --radius-lg:     18px;
+  --shadow-sm:     0 1px 4px rgba(0,0,0,.08);
+  --shadow-md:     0 4px 16px rgba(0,0,0,.10);
+  --font-display:  'Segoe UI', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: var(--font-display);
+  background: var(--neutral-bg);
+  color: var(--text-primary);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ─── Main layout ─── */
+.layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 0;
+  position: relative;
+}
+
+/* ─── Chat area ─── */
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scroll-behavior: smooth;
+}
+.messages::-webkit-scrollbar { width: 4px; }
+.messages::-webkit-scrollbar-thumb { background: var(--neutral-border); border-radius: 4px; }
+
+/* ─── Toast ─── */
+.toast {
+  position: fixed;
+  bottom: 24px; left: 50%;
+  transform: translateX(-50%) translateY(60px);
+  background: var(--text-primary);
+  color: #fff;
+  padding: 10px 20px;
+  border-radius: var(--radius-md);
+  font-size: 13.5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transition: all .3s ease;
+  z-index: 200;
+  white-space: nowrap;
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.toast.green { background: var(--accent-green); }
+.toast.red   { background: var(--brand-red); }

@@ -14,9 +14,10 @@ decides per-message which domain handles it, so the bots behave as a
 single conversation rather than separate tools bolted together.
 """
 
+import os
 import uuid
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, url_for
 
 import config.base as base_config
 from utils.logger import get_logger, setup_logging
@@ -54,6 +55,20 @@ policy_service.warm_up()
 logger.info(f"NiaBot started (port={base_config.FLASK_PORT}, debug={base_config.FLASK_DEBUG})")
 
 
+@app.context_processor
+def static_asset_helpers():
+    # asset_url("css/base.css") -> "/static/css/base.css?v=<mtime>": the
+    # version changes whenever the file does, so browsers (including the
+    # widget iframe on host sites) never keep running stale CSS/JS.
+    def asset_url(filename):
+        try:
+            version = int(os.path.getmtime(os.path.join(app.static_folder, filename)))
+        except OSError:
+            version = 0
+        return url_for("static", filename=filename, v=version)
+    return {"asset_url": asset_url}
+
+
 @app.after_request
 def allow_embedding(response):
     # The chat UI is embedded on other sites via static/niabot-widget.js,
@@ -67,7 +82,7 @@ def allow_embedding(response):
 @app.route("/")
 def index():
     # sid/conversation_id are minted and persisted client-side (localStorage)
-    # and sent with every /api/chat call — see templates/index.html.
+    # and sent with every /api/chat call — see static/js/session.js.
     # ?embed=1 = loaded inside the widget iframe: compact header + a close
     # button that tells the host page to collapse the widget.
     return render_template("index.html", embed=request.args.get("embed") == "1")

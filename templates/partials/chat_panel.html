@@ -1,0 +1,21 @@
+{# Chat panel: message list, human-support banner, input bar. #}
+<div class="chat-panel">
+  <div class="messages" id="messages">
+    {% include "partials/welcome.html" %}
+  </div>
+
+  <!-- Shown while the chat is with Naheed Customer Support (queue / agent) -->
+  <div class="handoff-banner" id="handoff-banner" role="status" hidden>
+    <span class="dot"></span><span id="handoff-banner-text"></span><span class="live" id="handoff-live" hidden>● Live</span>
+  </div>
+
+  <div class="input-bar">
+    <div class="input-wrap">
+      <textarea id="user-input" rows="1"
+        placeholder="Ask NiaBot about a product, or your order…"
+        onkeydown="handleKey(event)"
+        oninput="autoResize(this)"></textarea>
+    </div>
+    <button class="send-btn" id="send-btn" onclick="sendMessage()">➤</button>
+  </div>
+</div>

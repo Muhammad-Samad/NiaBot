@@ -8,7 +8,7 @@ deterministically - zero ambiguity, zero LLM call. Free-text messages are
 untouched and still go through the normal LLM/router pipeline; this is a
 fast path, not a replacement.
 
-The main menu itself is shown to the user by templates/index.html's welcome
+The main menu itself is shown to the user by static/js/welcome.js's welcome
 screen (buttons that send the number), not as a chat message - format_main_menu()
 here is only used for the "menu"/"help"/"options" text trigger and for
 reprompting after an invalid number.
@@ -35,7 +35,7 @@ MENU_TRIGGER_WORDS = {"menu", "help", "options"}
 # are hidden from the menu and can't be picked by number, but their flows
 # stay intact (still reachable via free text) so they can be re-enabled by
 # flipping the flag. Numbers are assigned consecutively to visible entries
-# only - keep templates/index.html's MAIN_MENU in the same order.
+# only - keep static/js/welcome.js's MAIN_MENU in the same order.
 _MAIN_MENU_ENTRIES = [
     ("Track My Order", "order_tracking", True),
     ("Cancel an Order", "cancel_order", True),

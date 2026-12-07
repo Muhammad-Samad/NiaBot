@@ -20,7 +20,7 @@ new sid every time, so sid-keyed memory would be forgotten on every reset:
                   token signed with CUSTOMER_TOKEN_SECRET (raw ids are never
                   trusted: they're sequential, so they'd expose other
                   customers' memory).
-  * "dev:<id>"  – a random per-browser device id from templates/index.html
+  * "dev:<id>"  – a random per-browser device id from static/js/session.js
                   that survives "New Chat".
 Without either, there's no long-term memory (in-session context still works).
 

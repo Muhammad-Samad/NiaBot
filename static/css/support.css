@@ -1,0 +1,53 @@
+/* Human support (domains/handoff): agent bubbles, queue banner, rating card, receipts. */
+
+/* Human support (domains/handoff): agent replies, status notes, queue banner */
+.avatar.agent { background: var(--accent-green); color: #fff; font-size: 15px; }
+.bubble.agent {
+  background: var(--accent-green-lt);
+  border: 1px solid #BFE3CF;
+  border-bottom-left-radius: 4px;
+  color: var(--text-primary);
+}
+.bubble.agent .agent-name {
+  display: block; font-size: 11px; font-weight: 700;
+  color: var(--accent-green); margin-bottom: 2px;
+}
+.msg-row.system { justify-content: center; }
+.system-note {
+  max-width: 85%; padding: 5px 12px;
+  font-size: 12px; color: var(--text-secondary); text-align: center;
+  background: var(--neutral-bg); border: 1px dashed var(--neutral-border); border-radius: 999px;
+}
+.handoff-banner {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px; font-size: 12.5px;
+  background: var(--accent-green-lt); color: var(--accent-green);
+  border-top: 1px solid #BFE3CF;
+}
+.handoff-banner[hidden] { display: none; }
+.rating-card {
+  position: relative; width: min(320px, 90%); padding: 14px 16px; text-align: center;
+  background: var(--neutral-card); border: 1px solid var(--neutral-border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+}
+.rating-title { font-size: 13px; font-weight: 600; margin: 0 14px 8px; }
+.rating-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; cursor: pointer; color: var(--text-muted); font-size: 14px; }
+.rating-stars { display: flex; justify-content: center; gap: 4px; }
+.rating-star { border: 0; background: none; cursor: pointer; font-size: 28px; line-height: 1; color: var(--neutral-border); }
+.rating-star.on { color: #F5A623; }
+.rating-comment { width: 100%; margin-top: 8px; padding: 6px 8px; font: inherit; font-size: 12.5px; border: 1px solid var(--neutral-border); border-radius: var(--radius-sm); resize: none; }
+.rating-comment[hidden], .rating-submit[hidden] { display: none; }
+.rating-submit { margin-top: 8px; padding: 6px 18px; border: 0; border-radius: var(--radius-sm); background: var(--brand-red); color: #fff; font-size: 13px; cursor: pointer; }
+.rating-submit:disabled { opacity: .6; cursor: default; }
+.handoff-banner .dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--accent-green); animation: handoffPulse 1.4s ease-in-out infinite;
+}
+@keyframes handoffPulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+.handoff-banner .live { margin-left: auto; font-size: 11px; font-weight: 700; }
+/* Sent / seen ticks on the customer's messages and "Agent is typing…" -
+   only shown over a live socket (#messages.rt-live), never while polling. */
+.receipt { display: block; text-align: right; font-size: 11px; line-height: 1; margin-top: 3px; opacity: .75; }
+.receipt.seen { color: #7dd3fc; opacity: 1; }
+#messages:not(.rt-live) .receipt,
+#messages:not(.rt-live) #agent-typing { display: none; }

@@ -36,7 +36,7 @@ LANGUAGES = {"english", "roman_urdu", "urdu"}
 DEFAULT_LANGUAGE = "english"
 
 _MARKER_PREFIXES = ("ITEM_PICKER::", "IMAGE_UPLOAD::", "SKIP_OPTION::", "OPTIONS::")
-# Same rules as templates/index.html's option-list detection.
+# Same rules as static/js/options.js's option-list detection.
 _OPTION_LINE_RE = re.compile(r"^\s*(\d{1,2})[.)]\s+(.+?)\s*$")
 _OPTION_PROMPT_RE = re.compile(r"\b(choose|select|pick)\b|reply with a number", re.IGNORECASE)
 _MULTI_PROMPT_RE = re.compile(r"\bone or more\b", re.IGNORECASE)

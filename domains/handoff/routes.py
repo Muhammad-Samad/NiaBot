@@ -1,7 +1,7 @@
 """routes.py - Handoff HTTP endpoint for the chat widget.
 
 GET /api/handoff/updates?sid=&ct=&device_id=&handoff_id=&after_id=
-    Polled by templates/index.html while a conversation is with a human agent
+    Polled by static/js/handoff.js while a conversation is with a human agent
     (and once on page load). Returns the handoff status (queue position /
     agent name) and agent/system messages newer than after_id.
 

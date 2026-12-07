@@ -1,0 +1,72 @@
+/* Top bar: logo, NiaBot badge, New Chat, host-cart badge, widget close. */
+
+/* ─── Top bar ─── */
+.topbar {
+  background: var(--brand-red);
+  color: #fff;
+  padding: 0 20px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(200,16,46,.35);
+}
+.topbar-logo {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  line-height: 1;
+}
+.topbar-logo span { color: rgba(255,255,255,.55); font-weight: 400; font-size: 14px; margin-left: 6px; }
+.topbar-bot {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.15);
+  font-size: 13px; font-weight: 600;
+}
+.topbar-bot-dot { width: 8px; height: 8px; border-radius: 50%; background: #4ADE80; }
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cart-btn {
+  background: rgba(255,255,255,.15);
+  border: 1.5px solid rgba(255,255,255,.35);
+  color: #fff;
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .15s;
+}
+.cart-btn:hover { background: rgba(255,255,255,.25); }
+.cart-badge, .cart-badge:hover { cursor: default; background: rgba(255,255,255,.15); }
+.cart-badge[hidden] { display: none; }
+.cart-count {
+  background: #fff;
+  color: var(--brand-red);
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 800;
+  min-width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+}
+
+.widget-close-btn {
+  background: none; border: none; color: #fff;
+  font-size: 20px; line-height: 1; cursor: pointer;
+  padding: 4px 6px; border-radius: var(--radius-sm);
+}
+.widget-close-btn:hover { background: rgba(255,255,255,.15); }

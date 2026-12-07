@@ -1,0 +1,145 @@
+/* Interactive bot replies: option lists, complaint item picker, image upload. */
+
+/* Clickable numbered options inside a bot bubble (same look as the
+   welcome menu). Once the user answers, the list is locked and the
+   chosen option stays highlighted. */
+.option-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; min-width: 240px; }
+.option-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: var(--neutral-bg);
+  border: 1px solid var(--neutral-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, opacity .15s;
+}
+.option-btn:hover, .option-btn:focus-visible { border-color: var(--brand-red); background: var(--brand-red-lt); outline: none; }
+.option-btn .num {
+  width: 22px; height: 22px;
+  flex-shrink: 0;
+  background: var(--brand-red);
+  color: #fff;
+  border-radius: 50%;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.option-btn .label { font-size: 13px; font-weight: 600; color: var(--text-primary); flex: 1; }
+.option-list.used .option-btn { cursor: default; opacity: .5; background: var(--neutral-bg); border-color: var(--neutral-border); }
+.option-list.used .option-btn .num { background: var(--text-muted); }
+.option-list.used .option-btn.selected { opacity: 1; border-color: var(--brand-red); background: var(--brand-red-lt); }
+.option-list.used .option-btn.selected .num { background: var(--brand-red); }
+/* Complaint item picker: product table with a checkbox and complaint qty per row */
+.item-picker { margin: 8px 0; }
+.item-picker-scroll { overflow-x: auto; }
+.item-picker table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.item-picker th {
+  text-align: left; font-weight: 700; color: var(--text-primary);
+  padding: 6px 8px; border-bottom: 1px solid var(--neutral-border); vertical-align: bottom;
+}
+.item-picker td { padding: 8px; vertical-align: top; color: var(--text-primary); }
+.item-picker tbody tr:nth-child(odd) td { background: var(--neutral-bg); }
+.item-picker tbody tr.checked td { background: var(--brand-red-lt); }
+.item-picker .ip-img {
+  width: 56px; height: 56px; object-fit: contain;
+  background: #fff; border-radius: var(--radius-sm); display: block;
+}
+.item-picker .ip-img-placeholder {
+  width: 56px; height: 56px; border-radius: var(--radius-sm); background: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 22px;
+}
+.item-picker .ip-name { min-width: 140px; }
+.item-picker .ip-num { white-space: nowrap; }
+.item-picker input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--brand-red); cursor: pointer; }
+.item-picker select {
+  font: inherit; padding: 4px 6px; border: 1px solid var(--neutral-border);
+  border-radius: var(--radius-sm); background: #fff; color: #222;
+}
+.item-picker .ip-footer { display: flex; justify-content: flex-end; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--neutral-border); }
+.item-picker.used { opacity: .6; }
+.item-picker.used input, .item-picker.used select { cursor: default; }
+.item-picker.used .option-submit { display: none; }
+
+/* Multi-select lists ("select one or more"): options toggle, then Submit sends them all */
+.option-list.multi .option-btn.selected { border-color: var(--brand-red); background: var(--brand-red-lt); }
+.option-list.multi .option-btn.selected .num { font-size: 0; }
+.option-list.multi .option-btn.selected .num::after { content: '✓'; font-size: 12px; }
+.option-submit {
+  align-self: flex-end;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--brand-red);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 16px;
+  cursor: pointer;
+}
+.option-submit:disabled { opacity: .5; cursor: default; }
+.option-list.used .option-submit { display: none; }
+
+/* Complaint image upload panel (prompt ends with "IMAGE_UPLOAD::{...}") */
+.image-upload { margin: 8px 0; display: flex; flex-direction: column; gap: 10px; }
+.iu-drop {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 16px 12px;
+  border: 1.5px dashed var(--neutral-border);
+  border-radius: var(--radius-md);
+  background: var(--neutral-bg);
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, color .15s;
+}
+.iu-drop:hover, .iu-drop.dragover { border-color: var(--brand-red); color: var(--brand-red); }
+.iu-drop .iu-icon { font-size: 22px; }
+.iu-drop .iu-hint { font-size: 11.5px; color: var(--text-muted); }
+.iu-drop input { display: none; }
+.iu-grid, .msg-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.iu-grid:empty { display: none; }
+.iu-thumb, .msg-image {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--neutral-border);
+  background: var(--neutral-bg);
+  overflow: hidden;
+}
+.iu-thumb img, .msg-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.msg-image { display: block; }
+.msg-images { min-width: 180px; margin-top: 2px; }
+.iu-remove {
+  position: absolute; top: 4px; right: 4px;
+  width: 22px; height: 22px;
+  border: none; border-radius: 4px;
+  background: rgba(26,26,46,.75);
+  color: #fff;
+  font-size: 12px; line-height: 1;
+  cursor: pointer;
+}
+.iu-remove:hover { background: var(--brand-red); }
+.iu-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--neutral-border); }
+.iu-count { margin-right: auto; font-size: 12px; color: var(--text-muted); }
+.iu-skip {
+  font: inherit; font-size: 13px;
+  background: #fff;
+  color: var(--text-secondary);
+  border: 1px solid var(--neutral-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.iu-skip:hover { border-color: var(--brand-red); color: var(--brand-red); }
+.skip-option { display: flex; justify-content: flex-end; margin-top: 8px; }
+.skip-option.used { display: none; }
+.image-upload.used { opacity: .6; }
+.image-upload.used .iu-drop, .image-upload.used .iu-remove, .image-upload.used .iu-footer { display: none; }
