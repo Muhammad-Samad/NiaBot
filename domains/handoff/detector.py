@@ -45,6 +45,12 @@ _POLICY_NO_ANSWER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Operations intents that only inform (no business action that can fail):
+# a helpline mention in their reply is never a reason to transfer.
+_INFORMATIONAL_INTENTS = {
+    "greeting", "goodbye", "general_query", "general_policy", "unknown", "agent_handoff_clarify",
+}
+
 # Splits a reply into sentences/lines, to drop the "contact support" ones.
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?۔])\s+|\n+")
 
@@ -62,6 +68,9 @@ def detect(result: dict) -> tuple[str, str] | None:
             return _policy_reason(signals)
         if signals.get("escalation_offered"):
             return UNRESOLVED, "NiaBot could not resolve the request after repeated attempts."
+        if signals.get("intent") in _INFORMATIONAL_INTENTS:
+            # Mentioning the helpline here is information, not a dead end.
+            return None
         raw = signals.get("raw_response") or ""
         if _SUPPORT_RE.search(raw) and not _OPTION_PROMPT_RE.search(raw):
             return SUPPORT_ESCALATION, raw

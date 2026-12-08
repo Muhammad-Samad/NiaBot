@@ -6,9 +6,9 @@
 -- nhd_*, nop_*, ...) are NOT created here - they belong to the store.
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS naheed_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+-- CREATE DATABASE IF NOT EXISTS naheed_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-USE naheed_db;
+-- USE naheed_db;
 
 -- ─── Bot Sessions ─────────────────────────────────────────────────────────────
 -- One row per chat thread (client-supplied sid). Holds per-session state:
@@ -99,7 +99,10 @@ CREATE TABLE IF NOT EXISTS ncb_conversation_messages (
     cart_action_json TEXT NULL, -- JSON cart action if any
     domain VARCHAR(32) NULL, -- domain that handled the turn: shopping / operations / policy / menu
     created_at DATETIME NOT NULL DEFAULT NOW(),
-    INDEX idx_session_conv (session_id, ts_conversation_id),
+    INDEX idx_session_conv (
+        session_id,
+        ts_conversation_id
+    ),
     INDEX idx_customer_id (customer_id),
     INDEX idx_domain (domain)
 ) ENGINE = InnoDB;

@@ -73,6 +73,18 @@ def set_menu_stage(session_id: str, stage) -> None:
     _conversation_manager.state_manager.update_state(session_id, {"awaiting_menu": stage})
 
 
+def take_handoff_offer(session_id: str) -> bool:
+    """True when NiaBot's last operations reply asked a customer who wanted an
+    agent what they need help with (flows/agent_handoff.py
+    HandoffClarifyFlow). Cleared by this call: only the very next message
+    can answer it."""
+    state = _conversation_manager.state_manager.get_state(session_id)
+    if state.pending_confirmation != "handoff":
+        return False
+    state.pending_confirmation = None
+    return True
+
+
 def classify(session_id: str, message: str, routing_context: str = ""):
     """One LLM call that picks both the domain (`IntentResult.domain`) and the
     operations intent for a message - see router/domain_router.py. Raises

@@ -303,9 +303,17 @@ class ConversationManager:
             
         action = self._check_escalation_action(state, intent_result)
         should_offer_escalation = False
+        clarifying_handoff = False
         if action == "immediate_handoff":
-            state.handoff_pending = True
-            intent_result.intent = "agent_handoff"
+            if not state.current_flow and not state.handoff_offered:
+                # First request for a human with nothing in progress: ask what
+                # the customer needs first - NiaBot can usually solve it.
+                clarifying_handoff = True
+                state.handoff_offered = True
+                intent_result.intent = "agent_handoff_clarify"
+            else:
+                state.handoff_pending = True
+                intent_result.intent = "agent_handoff"
         elif action == "offer_escalation":
             should_offer_escalation = True
         
@@ -338,11 +346,19 @@ class ConversationManager:
             remembered = state.entities.get("parent_order_id") or state.entities["order_id"]
             state.verified_order_id = self._normalize_order_id(remembered)
 
+        # A transfer is happening now: the next request for an agent (after
+        # the chat returns to NiaBot) gets the clarifying question again.
+        if flow_response.tool_request == "agent_handoff":
+            state.handoff_offered = False
+
         # 3. Apply state updates
         if flow_response.status == "completed":
             self.state_manager.clear_state(session_id)
         else:
             self.state_manager.update_state(session_id, flow_response.updated_state)
+        if clarifying_handoff:
+            # Read by the domain router: a bare "yes" next means "transfer me".
+            self.state_manager.update_state(session_id, {"pending_confirmation": "handoff"})
             
         response_text = flow_response.response
         
@@ -518,8 +534,9 @@ class ConversationManager:
             return "offer_escalation"
         if state.consecutive_failure_count >= 2:
             return "offer_escalation"
-        if getattr(intent_result, "escalation_recommended", False) is True:
-            return "offer_escalation"
+        # A frustrated customer alone is not a reason to escalate: NiaBot still
+        # answers (with the parser's reassurance line) and only escalates once
+        # it has actually failed to help (the counters above).
         return "none"
 
     def _evaluate_escalation(self, state, intent_result) -> bool:

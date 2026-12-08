@@ -1,0 +1,1052 @@
+================================================================================
+ NIABOT + CRM (naheedopsv2) + MAGENTO (npk_ae) — LIVE DEPLOYMENT GUIDE
+================================================================================
+Covers:
+  1. NiaBot        (Python/Flask, repo: NiaBot)            -> https://niabot.naheed.pk
+  2. naheedopsv2   (Laravel 12 CRM + Reverb websocket)     -> https://one.naheed.pk/
+  3. npk_ae        (Magento 2.4.7 storefront, hosts widget) -> https://www.naheed.pk
+
+Placeholders used below (replace everywhere):
+  NIABOT_DOMAIN = niabot.naheed.pk     (hard-coded in Magento widget + CSP; if you
+                                        change it, see section 8.4)
+  OPS_DOMAIN    = the live naheedopsv2 domain (https://one.naheed.pk/)
+  STORE_ORIGIN  = https://www.naheed.pk  (and https://naheed.pk if used)
+  LIVE_DB       = the live MySQL database (the one holding Magento sales_order*,
+                  nhd_*, nop_* tables). NiaBot + naheedopsv2 MUST use the same DB.
+  /var/www/niabot, /var/www/naheedopsv2 = install paths (adjust to your server)
+
+--------------------------------------------------------------------------------
+ TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+  0. Architecture: how the three projects talk to each other
+  1. Shared secrets matrix (which value must be equal where)
+  2. Key / ID generation scripts
+  3. Server prerequisites
+  4. Database (order of SQL, grants, checks)
+  5. Typesense (products collection, conversation model)
+  6. NiaBot deployment (venv + gunicorn + systemd, or Docker)
+  7. naheedopsv2 deployment (Laravel, Reverb websocket, scheduler, supervisor)
+  8. npk_ae (Magento) changes
+  9. Nginx configs (NiaBot, OPS + Reverb websocket proxy)
+ 10. Go-live checklist + smoke tests (incl. HMAC test scripts)
+ 11. Troubleshooting
+ 12. Security notes found during review (do these before go-live)
+ 13. Updating / redeploying later
+
+
+================================================================================
+ 0. ARCHITECTURE
+================================================================================
+
+  Customer browser on www.naheed.pk
+    |  Magento page loads  https://NIABOT_DOMAIN/static/niabot-widget.js
+    |  widget opens iframe https://NIABOT_DOMAIN/?embed=1&host=<store origin>
+    |  "+ Add" in chat -> postMessage -> Magento checkout/cart/add (customer's own cart)
+    |  logged-in customer -> Magento signs "<customer_id>.<HMAC>" (CUSTOMER_TOKEN_SECRET)
+    v
+  NiaBot (Flask, gunicorn 127.0.0.1:5001, behind nginx)
+    |-- MySQL LIVE_DB  (ncb_* tables + Magento sales_order*/nhd_complain_tickets*)
+    |-- Typesense Cloud (products collection + conversation model)
+    |-- OpenAI (shopping, policy RAG, router, composer) [+ optional Gemini/Groq]
+    |-- ChromaDB index on local disk (domains/policy/chroma, built by ingest script)
+    |-- POST https://OPS_DOMAIN/niabot/handoffs/{id}/assign   (HMAC, NIABOT_HANDOFF_SECRET)
+    |-- POST Reverb HTTP API /apps/{app_id}/events             (Pusher signature, REVERB_APP_SECRET)
+    '-- POST /api/handoff/ws-auth  signs customer's private-handoff.{id} subscription
+
+  Customer widget (inside iframe) -- wss://OPS_DOMAIN/app/{REVERB_APP_KEY}  (pusher-js)
+  CSR agent browser on OPS_DOMAIN -- wss://OPS_DOMAIN/app/{REVERB_APP_KEY}  (pusher-js)
+                                     auth via POST https://OPS_DOMAIN/broadcasting/auth
+
+  naheedopsv2 (Laravel, PHP-FPM behind nginx)
+    |-- MySQL LIVE_DB  (nop_* tables with prefix, ncb_* via connection mysql_no_prefix)
+    |-- Reverb websocket server (php artisan reverb:start, 127.0.0.1:8080, behind nginx)
+    '-- scheduler every minute: csr-chat:sweep (stale agents offline + assign waiting customers)
+
+  Fallback behaviour: if Reverb is down/not configured, both chat screens POLL
+  (NiaBot widget every HANDOFF_POLL_INTERVAL_MS). If OPS call fails, the
+  csr-chat:sweep scheduler assigns the waiting customer within ~1 minute.
+
+
+================================================================================
+ 1. SHARED SECRETS MATRIX  (values that MUST be identical across projects)
+================================================================================
+
+ Value                    | NiaBot .env               | naheedopsv2 .env          | Magento app/etc/env.php
+ -------------------------+---------------------------+---------------------------+-----------------------------
+ Customer token secret    | CUSTOMER_TOKEN_SECRET     |  -                        | 'niabot'=>['customer_token_secret'=>..]
+ Handoff HMAC secret      | NIABOT_HANDOFF_SECRET     | NIABOT_HANDOFF_SECRET     |  -
+ Reverb app id            | REVERB_APP_ID             | REVERB_APP_ID             |  -
+ Reverb app key (public)  | REVERB_APP_KEY            | REVERB_APP_KEY            |  -
+ Reverb app secret        | REVERB_APP_SECRET         | REVERB_APP_SECRET         |  -
+ Database                 | DB_HOST/PORT/NAME         | DB_HOST/PORT/DATABASE     | (same live DB Magento uses)
+ Typesense host/key       | TYPESENSE_*               |  -                        | (Ceymox Typesense admin config)
+
+ Values that are per-project only:
+   NiaBot      : FLASK_SECRET_KEY, OpenAI/Gemini/Groq keys, DB user/password
+   naheedopsv2 : APP_KEY (php artisan key:generate), DB user/password
+
+ NOTE: the REVERB_APP_KEY is public (it is sent to browsers). The SECRETs are not.
+
+
+================================================================================
+ 2. KEY / ID GENERATION SCRIPTS
+================================================================================
+Generate ONCE for production, store in your password manager, then paste into
+the three env files. Never reuse the dev/staging values (some are committed in
+git — see section 12).
+
+--- 2.1 Python (stdlib only; works on Linux/Windows) ---------------------------
+Save as generate_live_keys.py (anywhere, NOT inside a repo) and run:
+    python3 generate_live_keys.py
+
+#!/usr/bin/env python3
+"""Generates every secret/ID needed for the NiaBot + naheedopsv2 + Magento live setup."""
+import secrets
+import string
+
+ALNUM_LOWER = string.ascii_lowercase + string.digits
+
+def rand_alnum(n: int) -> str:
+    return "".join(secrets.choice(ALNUM_LOWER) for _ in range(n))
+
+flask_secret     = secrets.token_hex(32)          # 64 hex chars
+customer_secret  = secrets.token_hex(32)          # 64 hex chars
+handoff_secret   = secrets.token_hex(32)          # 64 hex chars
+reverb_app_id    = str(secrets.randbelow(900000) + 100000)   # 6-digit numeric id
+reverb_app_key   = rand_alnum(20)                 # public key (Pusher style, 20 chars)
+reverb_app_secret= rand_alnum(40)                 # private secret
+db_pw_niabot     = secrets.token_urlsafe(24)
+db_pw_ops        = secrets.token_urlsafe(24)
+
+print("# ======== NiaBot .env ========")
+print(f"FLASK_SECRET_KEY={flask_secret}")
+print(f"CUSTOMER_TOKEN_SECRET={customer_secret}")
+print(f"NIABOT_HANDOFF_SECRET={handoff_secret}")
+print(f"REVERB_APP_ID={reverb_app_id}")
+print(f"REVERB_APP_KEY={reverb_app_key}")
+print(f"REVERB_APP_SECRET={reverb_app_secret}")
+print(f"DB_PASSWORD={db_pw_niabot}      # for MySQL user niabot_live")
+print()
+print("# ======== naheedopsv2 .env ========")
+print("# APP_KEY -> run: php artisan key:generate --force   (on the server)")
+print(f"NIABOT_HANDOFF_SECRET={handoff_secret}")
+print(f"REVERB_APP_ID={reverb_app_id}")
+print(f"REVERB_APP_KEY={reverb_app_key}")
+print(f"REVERB_APP_SECRET={reverb_app_secret}")
+print(f"DB_PASSWORD={db_pw_ops}      # only if you create a new MySQL user for ops")
+print()
+print("# ======== Magento app/etc/env.php (add inside the returned array) ========")
+print(f"    'niabot' => [\n        'customer_token_secret' => '{customer_secret}'\n    ],")
+
+--- 2.2 Bash / openssl one-liners (Linux server) -------------------------------
+  FLASK_SECRET_KEY        : openssl rand -hex 32
+  CUSTOMER_TOKEN_SECRET   : openssl rand -hex 32
+  NIABOT_HANDOFF_SECRET   : openssl rand -hex 32
+  REVERB_APP_ID           : shuf -i 100000-999999 -n 1
+  REVERB_APP_KEY          : tr -dc 'a-z0-9' </dev/urandom | head -c 20; echo
+  REVERB_APP_SECRET       : tr -dc 'a-z0-9' </dev/urandom | head -c 40; echo
+  DB password             : openssl rand -base64 24 | tr -d '/+=' | head -c 32; echo
+
+--- 2.3 PowerShell (Windows dev machine) ---------------------------------------
+  function New-Hex([int]$bytes=32){ $b=New-Object byte[] $bytes; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | % { $_.ToString('x2') }) }
+  function New-Alnum([int]$n){ $c='abcdefghijklmnopqrstuvwxyz0123456789'.ToCharArray(); $b=New-Object byte[] $n; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | % { $c[$_ % $c.Length] }) }
+  "FLASK_SECRET_KEY=$(New-Hex)"
+  "CUSTOMER_TOKEN_SECRET=$(New-Hex)"
+  "NIABOT_HANDOFF_SECRET=$(New-Hex)"
+  "REVERB_APP_ID=$(Get-Random -Minimum 100000 -Maximum 999999)"
+  "REVERB_APP_KEY=$(New-Alnum 20)"
+  "REVERB_APP_SECRET=$(New-Alnum 40)"
+
+--- 2.4 PHP (alternative, if only PHP is available) ----------------------------
+  php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'                 # hex secrets
+  php -r 'echo random_int(100000,999999), PHP_EOL;'                  # REVERB_APP_ID
+  php -r '$c="abcdefghijklmnopqrstuvwxyz0123456789";$s="";for($i=0;$i<20;$i++)$s.=$c[random_int(0,35)];echo $s,PHP_EOL;'   # REVERB_APP_KEY (use 40 for secret)
+
+--- 2.5 Laravel APP_KEY ---------------------------------------------------------
+  cd /var/www/naheedopsv2 && php artisan key:generate --force
+  !! If naheedopsv2 is ALREADY live, DO NOT regenerate APP_KEY: it invalidates
+     all sessions and anything encrypted with it. Keep the existing live key.
+
+Rules:
+  - Never put quotes/spaces in these values (avoids .env parsing issues).
+  - Changing CUSTOMER_TOKEN_SECRET later = every logged-in customer token
+    becomes invalid until Magento customer-data refreshes (they just re-login /
+    reload); memory is still kept by customer id.
+  - Changing REVERB_* = restart Reverb + NiaBot + php artisan config:cache.
+
+
+================================================================================
+ 3. SERVER PREREQUISITES
+================================================================================
+Assumed OS: Ubuntu 22.04/24.04. NiaBot and naheedopsv2 may be on the same or
+different servers — both cases are covered.
+
+3.1 Common
+  sudo apt update && sudo apt install -y nginx git curl unzip supervisor ufw
+  sudo timedatectl set-ntp true      # REQUIRED: HMAC calls NiaBot->ops reject
+  timedatectl status                 # clock skew > 300s ("Request expired")
+  sudo timedatectl set-timezone Asia/Karachi   # optional; app TZs are explicit
+
+  TLS: sudo apt install -y certbot python3-certbot-nginx
+       sudo certbot --nginx -d niabot.naheed.pk
+       sudo certbot --nginx -d OPS_DOMAIN
+
+3.2 NiaBot server
+  - Python 3.11+ (3.11 or 3.12 recommended; Dockerfile uses 3.11)
+      sudo apt install -y python3.11 python3.11-venv python3.11-dev build-essential
+    (on 24.04 use python3.12 / python3.12-venv)
+  - Outbound HTTPS allowed to: api.openai.com, (generativelanguage.googleapis.com,
+    api.groq.com if used), *.typesense.net, OPS_DOMAIN
+  - MySQL reachable (port 3306) from this server to LIVE_DB
+  - Disk: ~1 GB for venv (chromadb/onnx), logs, uploads
+  - RAM: 1–2 GB is enough for 1 gunicorn worker + 8 threads
+
+3.3 naheedopsv2 server
+  - PHP 8.2+ with extensions: fpm, mysql, mbstring, xml, curl, zip, bcmath,
+    intl, gd, redis (optional), pcntl (Reverb), sockets
+      sudo apt install -y php8.3-fpm php8.3-cli php8.3-mysql php8.3-mbstring php8.3-xml \
+           php8.3-curl php8.3-zip php8.3-bcmath php8.3-intl php8.3-gd
+  - Composer 2
+  - Node 20+ only if you build Vite assets (layouts currently do not use @vite;
+    skip npm build unless a page needs it)
+  - Raise open-file limit for Reverb (each socket = 1 fd): see 7.6
+
+3.4 Firewall
+  sudo ufw allow OpenSSH; sudo ufw allow 'Nginx Full'; sudo ufw enable
+  Do NOT open 5001 (gunicorn) or 8080 (Reverb) publicly — nginx proxies them.
+  Exception: if NiaBot is on a different server and you want it to publish to
+  Reverb over the private network, allow 8080 only from the NiaBot server IP:
+    sudo ufw allow from <NIABOT_SERVER_IP> to any port 8080 proto tcp
+
+
+================================================================================
+ 4. DATABASE
+================================================================================
+Reminder: NiaBot, naheedopsv2 and Magento all use LIVE_DB.
+  - NiaBot tables:      ncb_*  (no prefix logic; names are literal)
+  - naheedopsv2 tables: nop_*  (DB_TABLE_PREFIX=nop_ in its .env)
+  - naheedopsv2 handoff tables are ncb_* too, accessed via its connection
+    "mysql_no_prefix" (config/database.php) — same DB, no prefix.
+
+4.0 BACKUP FIRST
+  mysqldump --single-transaction --no-data LIVE_DB > live_schema_before_niabot.sql
+  (plus your normal full backup)
+
+4.1 Order of execution (fresh live DB without any ncb_* tables)
+  Step A  NiaBot base tables:  SQL_SETUP.sql
+          !! EDIT FIRST: delete/comment lines 9 and 11:
+               CREATE DATABASE IF NOT EXISTS naheed_db ...
+               USE naheed_db;
+             then run it against LIVE_DB:
+               mysql -h <host> -u <admin> -p LIVE_DB < SQL_SETUP.sql
+          (ncb_conversation_sessions / ncb_intent_logs / ncb_audit_logs use plain
+           CREATE TABLE — they will error if they already exist; that's fine on
+           a re-run, just skip them.)
+           
+  Step B  NiaBot migrations (run ONLY the parts whose columns are missing —
+          SQL_SETUP.sql already contains some of them; use the check in 4.3):
+            migrations/add_conversation_memory.sql
+                -> ncb_bot_sessions.conversation_state, customer_key
+                -> tables ncb_chat_customer_memory, ncb_chat_conversation_summaries
+                (NOT in SQL_SETUP: always needed on a fresh DB)
+            migrations/add_policy_domain_columns.sql
+                -> already in SQL_SETUP (domain, ended_at) — skip on fresh DB
+            migrations/add_ts_conversation_id_and_customer_id.sql
+                -> already in SQL_SETUP — skip on fresh DB
+            migrations/add_sales_order_relation_parent_id_index.sql
+                -> index on Magento sales_order (big table, online build,
+                   ALGORITHM=INPLACE LOCK=NONE). Run in low traffic. Strongly
+                   recommended: without it every order-tracking call is a full
+                   table scan (2–14 s).
+
+  Step C  naheedopsv2 migrations (MUST run after A+B, because one of them alters
+          ncb_conversation_messages created in step A):
+            cd /var/www/naheedopsv2
+            php artisan migrate --pretend     # review SQL first
+            php artisan migrate --force
+          Creates/changes:
+            ncb_csr_additional (+ is_accepting_chats)
+            ncb_handoff_conversations (+ customer_last_read_id, rating cols)
+            ncb_conversation_messages: role ENUM += 'agent','system'; handoff_id, agent_id
+          NOTE: migration file "2026_14_09_000000_alter_coloumn_nop_whatsapp_message_queue.php"
+          has an invalid month (14); it still runs (sorted last). Check with
+          `php artisan migrate:status` that it is what you expect on live.
+
+  Step D  naheedopsv2 seeder for CSR permissions:
+            php artisan db:seed --class=CsrChatPermissionSeeder --force
+          Then in the portal: make sure the `csr` role exists and assign it to
+          every support agent (role_user / nop_roles). Only role slug `csr`
+          receives chats (not csr-team-lead).
+
+4.2 MySQL users & grants
+  Create a dedicated user for NiaBot (least privilege). MySQL grants can't use
+  wildcards on table names, so grant per table:
+
+    CREATE USER 'niabot_live'@'<NIABOT_SERVER_IP>' IDENTIFIED BY '<DB_PASSWORD from 2.1>';
+    GRANT SELECT ON LIVE_DB.* TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+
+    -- Magento tables NiaBot writes (order cancel + complaint tickets):
+    GRANT INSERT, UPDATE ON LIVE_DB.sales_order                       TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+    GRANT INSERT, UPDATE ON LIVE_DB.sales_order_grid                  TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+    GRANT INSERT         ON LIVE_DB.sales_order_status_history        TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+    GRANT INSERT         ON LIVE_DB.nhd_complain_tickets              TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+    GRANT INSERT         ON LIVE_DB.nhd_complain_tickets_products_info    TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+    GRANT INSERT         ON LIVE_DB.nhd_complain_tickets_attachments_info TO 'niabot_live'@'<NIABOT_SERVER_IP>';
+
+    -- All ncb_* tables (run AFTER step C so the handoff tables exist). This
+    -- query PRINTS the GRANT statements; copy its output and run it:
+    SELECT CONCAT('GRANT SELECT, INSERT, UPDATE, DELETE ON `', table_schema, '`.`', table_name,
+                  '` TO ''niabot_live''@''<NIABOT_SERVER_IP>'';')
+    FROM information_schema.tables
+    WHERE table_schema = 'LIVE_DB' AND table_name LIKE 'ncb\_%';
+
+    FLUSH PRIVILEGES;
+
+  naheedopsv2 keeps using its existing live DB user (needs DDL rights for
+  migrations, and full DML on nop_* and ncb_*).
+
+  DB_POOL_SIZE=10 in NiaBot opens 10 connections at startup (takes ~15 s).
+  Make sure max_connections on MySQL has headroom.
+
+4.3 Column check (shows what exists; compare with the list in 4.1)
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'LIVE_DB'
+      AND ( (table_name='ncb_bot_sessions'          AND column_name IN ('conversation_state','customer_key','customer_id','ts_conversation_id','last_topic'))
+         OR (table_name='ncb_conversation_messages' AND column_name IN ('domain','customer_id','handoff_id','agent_id'))
+         OR (table_name='ncb_conversation_sessions' AND column_name IN ('ended_at')) )
+    ORDER BY table_name, column_name;
+
+    SHOW TABLES LIKE 'ncb\_%';
+    -- expected incl.: ncb_bot_sessions, ncb_conversation_messages, ncb_conversation_sessions,
+    -- ncb_intent_logs, ncb_audit_logs, ncb_chat_customer_memory, ncb_chat_conversation_summaries,
+    -- ncb_handoff_conversations, ncb_csr_additional (+ legacy ncb_cart_items/ncb_orders/ncb_order_items)
+
+    SHOW INDEX FROM sales_order WHERE Key_name='IDX_SALES_ORDER_RELATION_PARENT_ID';
+
+4.4 Magento caveat for the sales_order index
+  sales_order is declared by Magento_Sales db_schema.xml. A manual index not in
+  any db_schema_whitelist is normally left alone by setup:upgrade, but verify
+  after every `bin/magento setup:upgrade` with the SHOW INDEX query above.
+
+
+================================================================================
+ 5. TYPESENSE
+================================================================================
+NiaBot uses the same Typesense Cloud cluster as the Magento site.
+
+5.1 Products collection (indexed by Magento: Ceymox_TypesenseSearch, prefix npk_live)
+  - TYPESENSE_PRODUCTS_COLLECTION = the LIVE collection name (e.g.
+    npk_live_default-products / magento_default-products — check in Typesense
+    dashboard -> Collections). Do not point live NiaBot at a staging collection.
+  - The collection MUST contain a float[] field named `embeddingopenai`
+    created with OpenAI `text-embedding-3-small` (1536 dims). NiaBot embeds the
+    query itself with SHOPPING_LLM_API_KEY and sends vector_query on that field
+    (domains/shopping/search.py::_vector_query_clause). Check:
+       curl -s "https://<TS_HOST>/collections/<COLLECTION>" \
+            -H "X-TYPESENSE-API-KEY: <ADMIN_KEY>" | python3 -m json.tool | grep -A6 embeddingopenai
+    If missing -> shopping search returns errors/no results.
+  - Fields also used: price (PRICE_FIELD), manufacturer, category,
+    product_name, description, short_description.
+
+5.2 Conversation model (TYPESENSE_CONV_MODEL_ID, default "naheed-shopping-model")
+  NiaBot calls multi_search with conversation=true&conversation_model_id=<id>.
+  If the model exists on the cluster already (same cluster as staging), just
+  reuse the id. Otherwise create it (Typesense v27+):
+
+  # a) history collection
+  curl -s "https://<TS_HOST>/collections" -X POST \
+    -H "Content-Type: application/json" -H "X-TYPESENSE-API-KEY: <ADMIN_KEY>" \
+    -d '{
+      "name": "niabot_conversation_store",
+      "fields": [
+        {"name": "conversation_id", "type": "string"},
+        {"name": "model_id",        "type": "string"},
+        {"name": "timestamp",       "type": "int32"},
+        {"name": "role",            "type": "string", "index": false},
+        {"name": "message",         "type": "string", "index": false}
+      ]
+    }'
+
+  # b) conversation model
+  curl -s "https://<TS_HOST>/conversations/models" -X POST \
+    -H "Content-Type: application/json" -H "X-TYPESENSE-API-KEY: <ADMIN_KEY>" \
+    -d '{
+      "id": "naheed-shopping-model",
+      "model_name": "openai/gpt-4o-mini",
+      "history_collection": "niabot_conversation_store",
+      "api_key": "<OPENAI_KEY>",
+      "system_prompt": "You are a shopping assistant for Naheed.pk. Answer only from the provided products.",
+      "max_bytes": 16384,
+      "ttl": 86400
+    }'
+
+  # list existing models
+  curl -s "https://<TS_HOST>/conversations/models" -H "X-TYPESENSE-API-KEY: <ADMIN_KEY>"
+
+5.3 API key for NiaBot
+  Prefer a scoped key (not the cluster admin key) with actions
+  documents:search, multi_search, conversations:* on the products + history
+  collections:
+  curl -s "https://<TS_HOST>/keys" -X POST \
+    -H "Content-Type: application/json" -H "X-TYPESENSE-API-KEY: <ADMIN_KEY>" \
+    -d '{"description":"niabot-live","actions":["documents:search","multi_search","conversations/*"],"collections":["*"]}'
+  If conversation search fails with 401/403 using the scoped key, fall back to
+  the admin key and narrow later.
+
+  NiaBot .env:
+    TYPESENSE_HOST=xxxx-1.a1.typesense.net
+    TYPESENSE_PORT=443
+    TYPESENSE_PROTOCOL=https
+    TYPESENSE_API_KEY=<key from 5.3>
+    TYPESENSE_PRODUCTS_COLLECTION=<live collection>
+    TYPESENSE_CONV_MODEL_ID=naheed-shopping-model
+
+
+================================================================================
+ 6. NIABOT DEPLOYMENT
+================================================================================
+IMPORTANT DESIGN CONSTRAINT: run exactly ONE gunicorn worker (threads for
+concurrency). Conversation state (core/state_manager.py), the policy follow-up
+memory and the rate limiter live in process memory; multiple workers or
+multiple servers behind a load balancer would split a user's conversation.
+
+6.1 Get the code
+  sudo mkdir -p /var/www/niabot && sudo chown $USER:$USER /var/www/niabot
+  git clone https://github.com/Muhammad-Samad/NiaBot.git /var/www/niabot
+  cd /var/www/niabot
+  (deployguidline.txt and uploads/ are untracked locally — the server starts clean)
+
+6.2 Virtualenv + dependencies
+  python3.11 -m venv .venv
+  . .venv/bin/activate
+  pip install --upgrade pip wheel
+  pip install -r requirements.txt
+  mkdir -p logs uploads/tickets/attachments static/uploads
+
+6.3 Production .env  (cp .env.example .env, then set at least these)
+  # Flask
+  FLASK_SECRET_KEY=<2.1>
+  FLASK_DEBUG=false                       # !! .env.example says true
+  FLASK_PORT=5001
+  EMBED_ALLOWED_ORIGINS=https://www.naheed.pk https://naheed.pk
+
+  # Database (LIVE_DB)
+  DB_HOST=<mysql host>
+  DB_PORT=3306
+  DB_NAME=<LIVE_DB>
+  DB_USER=niabot_live
+  DB_PASSWORD=<2.1>
+  DB_POOL_NAME=niabot_live_pool
+  DB_POOL_SIZE=10
+  DB_CONNECTION_TIMEOUT=10
+  DB_POOL_RESET_SESSION=False
+  DB_MOCK_FALLBACK=false                  # never true on live
+  PRODUCT_IMAGE_BASE_URL=https://www.naheed.pk/media/catalog/product   # !! example points at mark5 (staging)
+
+  # Typesense: section 5
+  PRICE_FIELD=price
+  VECTOR_DISTANCE_THRESHOLD=0.5
+  SHOPPING_FILTER_BY_MANUFACTURER=true
+  SHOPPING_FILTER_BY_CATEGORY=true
+
+  # OpenAI (shopping requires a real OpenAI key)
+  SHOPPING_LLM_API_KEY=sk-...
+  SHOPPING_LLM_MODEL=gpt-4.1-mini
+  SHOPPING_CONVERSATION_MODEL=gpt-4.1-mini
+  OPENAI_API_KEY=sk-...
+  OPENAI_MODEL=gpt-4.1-mini
+  LLM_PROVIDER_CHAIN=openai               # or openai,groq,gemini with their keys/models
+  POLICY_OPENAI_API_KEY=                  # empty = reuse OPENAI_API_KEY
+
+  # Memory
+  MEMORY_ENABLED=true
+  MEMORY_MODEL=gpt-4.1-mini
+  CUSTOMER_TOKEN_SECRET=<2.1, same as Magento env.php>
+
+  # Logging
+  LOG_LEVEL=INFO
+
+  # Human handoff
+  HANDOFF_ENABLED=true
+  OPS_BASE_URL=https://OPS_DOMAIN          # no trailing slash
+  NIABOT_HANDOFF_SECRET=<2.1, same as naheedopsv2>
+  OPS_REQUEST_TIMEOUT=4
+  OPS_USERS_TABLE=nop_users
+  HANDOFF_POLL_INTERVAL_MS=3000
+  HANDOFF_SUPPORT_START=09:00
+  HANDOFF_SUPPORT_END=23:00
+  HANDOFF_SUPPORT_TIMEZONE=Asia/Karachi
+
+  # Realtime (Reverb in naheedopsv2) — same app id/key/secret as ops
+  REVERB_APP_ID=<2.1>
+  REVERB_APP_KEY=<2.1>
+  REVERB_APP_SECRET=<2.1>
+  # Where NiaBot's SERVER publishes (HTTP API):
+  #   same server as Reverb   -> REVERB_HOST=127.0.0.1  REVERB_PORT=8080 REVERB_SCHEME=http
+  #   different server        -> REVERB_HOST=OPS_DOMAIN REVERB_PORT=443  REVERB_SCHEME=https
+  #                              (goes through nginx location /apps/ in 9.2)
+  REVERB_HOST=OPS_DOMAIN
+  REVERB_PORT=443
+  REVERB_SCHEME=https
+  # Where CUSTOMERS' BROWSERS open the websocket (always the public address):
+  REVERB_CLIENT_HOST=OPS_DOMAIN
+  REVERB_CLIENT_PORT=443
+  REVERB_CLIENT_SCHEME=https
+
+  chmod 600 .env
+
+6.4 Build the policy (RAG) ChromaDB index — REQUIRED on a fresh server
+  domains/policy/chroma/ is git-ignored, so it does not exist after clone.
+    . .venv/bin/activate
+    python -m scripts.ingest_policy --reset
+  Expect ~113 chunks. Re-run (without --reset) whenever the knowledge-base
+  .docx in domains/policy/knowledge/ changes; --reset after changing
+  POLICY_EMBEDDING_MODEL/PROVIDER.
+
+6.5 Quick foreground test
+  .venv/bin/gunicorn app:app --bind 127.0.0.1:5001 --workers 1 --worker-class gthread --threads 8 --timeout 120
+  # in another shell:
+  curl -s http://127.0.0.1:5001/api/policy/health
+  Ctrl+C when OK.
+
+6.6 systemd service  (/etc/systemd/system/niabot.service)
+  [Unit]
+  Description=NiaBot (gunicorn)
+  After=network-online.target
+  Wants=network-online.target
+
+  [Service]
+  User=www-data
+  Group=www-data
+  WorkingDirectory=/var/www/niabot
+  EnvironmentFile=/var/www/niabot/.env
+  ExecStart=/var/www/niabot/.venv/bin/gunicorn app:app \
+      --bind 127.0.0.1:5001 \
+      --workers 1 \
+      --worker-class gthread \
+      --threads 8 \
+      --timeout 120 \
+      --graceful-timeout 30 \
+      --access-logfile /var/www/niabot/logs/access.log \
+      --error-logfile /var/www/niabot/logs/error.log
+  Restart=always
+  RestartSec=5
+  LimitNOFILE=65535
+
+  [Install]
+  WantedBy=multi-user.target
+
+  sudo chown -R www-data:www-data /var/www/niabot/logs /var/www/niabot/uploads /var/www/niabot/static/uploads /var/www/niabot/domains/policy/chroma
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now niabot
+  sudo systemctl status niabot
+  journalctl -u niabot -f          # + tail -f /var/www/niabot/logs/application.log
+
+  NOTE: EnvironmentFile is optional (python-dotenv reads .env from the
+  WorkingDirectory anyway). If a value contains '#' or spaces keep it out of
+  EnvironmentFile or quote it — RATE_LIMIT_MESSAGE has spaces; systemd accepts
+  that, but if you see parse warnings, simply delete the EnvironmentFile line.
+
+6.7 Log rotation  (/etc/logrotate.d/niabot)
+  /var/www/niabot/logs/*.log {
+      daily
+      rotate 14
+      compress
+      missingok
+      notifempty
+      copytruncate
+  }
+
+6.8 Alternative: Docker (Dockerfile + docker-compose.yml are in the repo)
+  cd /var/www/niabot
+  docker compose build
+  docker compose up -d
+  docker compose logs -f
+  - Container listens on 5001 (published 5001:5001 — change to
+    "127.0.0.1:5001:5001" so it's only reachable via nginx).
+  - The policy index is built at container start (scripts.ingest_policy).
+  - If MySQL runs on the host: DB_HOST=host.docker.internal.
+  - Volumes niabot_logs / niabot_uploads persist logs and complaint uploads.
+  Choose systemd OR Docker, not both.
+
+
+================================================================================
+ 7. NAHEEDOPSV2 DEPLOYMENT (Laravel + Reverb)
+================================================================================
+
+7.1 Code
+  cd /var/www/naheedopsv2
+  git pull   (bitbucket naheedpk/naheedopsv2, branch with the CSR chat commits)
+  composer install --no-dev --optimize-autoloader
+  (composer.lock already contains laravel/reverb; laravel/boost is dev-only.
+   If composer complains the lock is out of sync, run `composer update laravel/reverb`
+   on dev, commit composer.lock, and pull again — don't `composer update` on live.)
+
+7.2 .env (live) — additions/changes for the chat
+  APP_ENV=production
+  APP_DEBUG=false
+  APP_URL=https://OPS_DOMAIN
+  DB_TABLE_PREFIX=nop_              # note: config uses DB_TABLE_PREFIX (.env.example says DB_PREFIX — wrong name)
+
+  NIABOT_HANDOFF_SECRET=<2.1, same as NiaBot>
+
+  BROADCAST_CONNECTION=reverb       # anything else = polling only
+  REVERB_APP_ID=<2.1>
+  REVERB_APP_KEY=<2.1>
+  REVERB_APP_SECRET=<2.1>
+
+  # Where Laravel (server side) publishes to Reverb — Reverb runs on this box:
+  REVERB_HOST=127.0.0.1
+  REVERB_PORT=8080
+  REVERB_SCHEME=http
+
+  # Where the Reverb daemon binds (nginx proxies to it):
+  REVERB_SERVER_HOST=127.0.0.1      # 0.0.0.0 only if NiaBot (other server) publishes over private network on 8080
+  REVERB_SERVER_PORT=8080
+
+  # What agents' browsers connect to (public, via nginx TLS):
+  REVERB_CLIENT_HOST=OPS_DOMAIN
+  REVERB_CLIENT_PORT=443
+  REVERB_CLIENT_SCHEME=https
+
+  # Hosts allowed to open sockets: agents (ops) + customers (iframe on niabot)
+  REVERB_ALLOWED_ORIGINS=OPS_DOMAIN,niabot.naheed.pk
+
+  CSR_AGENT_QUEUE_LIMIT=1           # memory: one customer per agent (example has 3)
+  CSR_SHOW_RATINGS_TO_AGENTS=true   # or false
+
+  !! Do NOT put a comment on the same line as a value
+     (".env.example" has "BROADCAST_CONNECTION=reverb #to enable; ..." — keep
+     only "BROADCAST_CONNECTION=reverb"). Also make sure BROADCAST_CONNECTION
+     appears only once (.env.example has it twice: "log" earlier and "reverb" later).
+
+7.3 Migrate + seed + cache (DB steps from section 4, step C/D)
+  php artisan down
+  php artisan migrate --force
+  php artisan db:seed --class=CsrChatPermissionSeeder --force
+  php artisan optimize:clear
+  php artisan config:cache
+  php artisan route:cache
+  php artisan view:cache
+  php artisan up
+
+7.4 Permissions
+  sudo chown -R www-data:www-data storage bootstrap/cache
+  sudo find storage bootstrap/cache -type d -exec chmod 775 {} \;
+
+7.5 Scheduler (REQUIRED — csr-chat:sweep assigns waiting customers and marks
+    stale agents offline every minute)
+  sudo crontab -u www-data -e
+  * * * * * cd /var/www/naheedopsv2 && php artisan schedule:run >> /dev/null 2>&1
+  Check: php artisan schedule:list   (must show csr-chat:sweep everyMinute)
+
+7.6 Reverb websocket server (supervisor)
+  /etc/supervisor/conf.d/naheedops-reverb.conf
+  [program:naheedops-reverb]
+  command=php /var/www/naheedopsv2/artisan reverb:start --host=127.0.0.1 --port=8080
+  directory=/var/www/naheedopsv2
+  user=www-data
+  autostart=true
+  autorestart=true
+  stopasgroup=true
+  killasgroup=true
+  stdout_logfile=/var/log/supervisor/naheedops-reverb.log
+  redirect_stderr=true
+  minfds=10000
+
+  sudo supervisorctl reread && sudo supervisorctl update
+  sudo supervisorctl status naheedops-reverb
+
+  Open-file limits (many concurrent sockets):
+    /etc/security/limits.conf:  www-data  soft  nofile  10000
+                                www-data  hard  nofile  10000
+  After any .env change: php artisan config:cache && php artisan reverb:restart
+  (supervisor restarts it automatically).
+
+7.7 Queue worker (optional for chat)
+  The chat event HandoffUpdated is ShouldBroadcastNow (sent synchronously) — no
+  queue worker is needed for the chat. If other parts of naheedopsv2 queue jobs
+  (QUEUE_CONNECTION=database), keep/add:
+  [program:naheedops-queue]
+  command=php /var/www/naheedopsv2/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+  directory=/var/www/naheedopsv2
+  user=www-data
+  autostart=true
+  autorestart=true
+  numprocs=1
+  stdout_logfile=/var/log/supervisor/naheedops-queue.log
+  redirect_stderr=true
+
+7.8 CSR agents
+  - Assign role `csr` to each support user in the portal.
+  - Agent opens any portal page -> heartbeat marks them available; Support Chat
+    screen: /csr-chat. They can toggle "accepting chats".
+  - Agents' browsers load pusher-js from cdn.jsdelivr.net — must be reachable.
+
+
+================================================================================
+ 8. NPK_AE (MAGENTO) CHANGES
+================================================================================
+Files involved (already committed in npk_ae):
+  app/code/Naheed/NiaBot/                (module: adds niabot_token to customer section)
+  app/design/frontend/NaheedSupermarket/Npk/Magento_Theme/templates/html/niabot_widget.phtml
+  app/design/frontend/NaheedSupermarket/Npk/Magento_Theme/layout/default.xml
+  app/code/Naheed/CspWhitelist/etc/csp_whitelist.xml
+
+8.1 Secret in app/etc/env.php  (inside the returned array)
+    'niabot' => [
+        'customer_token_secret' => '<CUSTOMER_TOKEN_SECRET from 2.1>'
+    ],
+  (Alternative: env var CUSTOMER_TOKEN_SECRET — only works if PHP-FPM passes it:
+   pool config `env[CUSTOMER_TOKEN_SECRET] = ...`. env.php is simpler.)
+  No secret = no token: chat still works but memory is per-device only.
+
+8.2 CSP — add frame-src for the chat iframe
+  csp_whitelist.xml already allows niabot.naheed.pk in script-src and
+  script-src-elem, but NOT in frame-src. Add inside <policy id="frame-src"><values>:
+      <value id="frame-niabot" type="host">niabot.naheed.pk</value>
+  (If storefront CSP is report-only you'll only see console reports, but add it
+   anyway so it doesn't break when CSP is enforced.)
+
+8.3 Deploy commands (maintenance window)
+  cd <magento root>
+  bin/magento maintenance:enable
+  git pull
+  bin/magento module:enable Naheed_NiaBot      # if not yet enabled (app/etc/config.php)
+  bin/magento setup:upgrade
+  bin/magento setup:di:compile
+  bin/magento setup:static-content:deploy -f en_US   (+ your other locales/themes)
+  bin/magento cache:flush
+  bin/magento maintenance:disable
+  Then re-check the sales_order index (section 4.4).
+
+8.4 Widget URL
+  niabot_widget.phtml loads 'https://niabot.naheed.pk/static/niabot-widget.js'
+  (hard-coded). The widget derives the bot origin from its own script URL, so
+  if you use another domain change it here AND in csp_whitelist.xml AND in
+  EMBED_ALLOWED_ORIGINS / REVERB_ALLOWED_ORIGINS.
+
+8.5 Behaviour to verify
+  - Guest: "log in to chat" launcher -> login -> back to page with ?niabot_login=1 -> chat opens.
+  - Logged in: customer section contains niabot_token (DevTools: localStorage
+    mage-cache-storage -> customer -> niabot_token).
+  - "+ Add" adds to the real Magento cart; minicart count shows in chat header.
+  - Full Page Cache: token is in private customer-data, not in cached HTML — OK.
+
+
+================================================================================
+ 9. NGINX
+================================================================================
+
+9.1 NiaBot  (/etc/nginx/sites-available/niabot.conf)
+  upstream niabot_app { server 127.0.0.1:5001; keepalive 16; }
+
+  server {
+      listen 80;
+      server_name niabot.naheed.pk;
+      return 301 https://$host$request_uri;
+  }
+
+  server {
+      listen 443 ssl http2;
+      server_name niabot.naheed.pk;
+
+      ssl_certificate     /etc/letsencrypt/live/niabot.naheed.pk/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/niabot.naheed.pk/privkey.pem;
+
+      # complaint image uploads (/api/upload)
+      client_max_body_size 10M;
+
+      # DO NOT add "X-Frame-Options" here — the chat is embedded in an iframe
+      # on www.naheed.pk. Flask sets "Content-Security-Policy: frame-ancestors"
+      # from EMBED_ALLOWED_ORIGINS instead.
+      add_header X-Content-Type-Options nosniff always;
+      add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+      access_log /var/log/nginx/niabot.access.log;
+      error_log  /var/log/nginx/niabot.error.log;
+
+      # widget script must be fetchable cross-origin by the store
+      location = /static/niabot-widget.js {
+          proxy_pass http://niabot_app;
+          proxy_set_header Host $host;
+          add_header Access-Control-Allow-Origin * always;
+          add_header Cache-Control "public, max-age=300" always;
+      }
+
+      location / {
+          proxy_pass http://niabot_app;
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_connect_timeout 10s;
+          proxy_send_timeout 120s;
+          proxy_read_timeout 120s;     # LLM calls can take long; matches gunicorn --timeout
+      }
+  }
+
+  sudo ln -s /etc/nginx/sites-available/niabot.conf /etc/nginx/sites-enabled/
+  sudo nginx -t && sudo systemctl reload nginx
+
+9.2 naheedopsv2 + Reverb  (/etc/nginx/sites-available/naheedops.conf)
+  map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+  server {
+      listen 80;
+      server_name OPS_DOMAIN;
+      return 301 https://$host$request_uri;
+  }
+
+  server {
+      listen 443 ssl http2;
+      server_name OPS_DOMAIN;
+      root /var/www/naheedopsv2/public;
+      index index.php;
+
+      ssl_certificate     /etc/letsencrypt/live/OPS_DOMAIN/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/OPS_DOMAIN/privkey.pem;
+
+      client_max_body_size 20M;
+      charset utf-8;
+
+      # ---- Reverb: websocket (Pusher protocol, browsers) ----
+      # wss://OPS_DOMAIN/app/<REVERB_APP_KEY>
+      location /app/ {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_http_version 1.1;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+      }
+
+      # ---- Reverb: HTTP publish API (NiaBot from another server) ----
+      # POST https://OPS_DOMAIN/apps/<REVERB_APP_ID>/events  (signed with REVERB_APP_SECRET)
+      location /apps/ {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          # Optional hardening: only NiaBot's server may publish
+          # allow <NIABOT_SERVER_IP>; allow 127.0.0.1; deny all;
+      }
+
+      # ---- Laravel ----
+      location / {
+          try_files $uri $uri/ /index.php?$query_string;
+      }
+
+      location ~ \.php$ {
+          include snippets/fastcgi-php.conf;
+          fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+          fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+          fastcgi_read_timeout 120;
+      }
+
+      location ~ /\.(?!well-known).* { deny all; }
+  }
+
+  sudo nginx -t && sudo systemctl reload nginx
+
+  NOTE: Make sure naheedopsv2 has no web routes starting with /app/ or /apps/
+  (php artisan route:list | grep -E "^.*\s(app|apps)/") — they'd be shadowed.
+  If there is a conflict, run Reverb on a separate subdomain (ws.OPS_DOMAIN)
+  and set REVERB_CLIENT_HOST / NiaBot REVERB_HOST accordingly.
+
+  If a CDN/Cloudflare sits in front of OPS_DOMAIN: enable WebSockets and keep
+  the proxy timeout > Reverb ping interval (60s).
+
+
+================================================================================
+ 10. GO-LIVE CHECKLIST + SMOKE TESTS
+================================================================================
+
+10.1 Order of go-live
+  [ ] 1. Generate secrets (section 2), store in password manager
+  [ ] 2. DB backup; run DB steps A, B (section 4)
+  [ ] 3. Deploy naheedopsv2 code, .env, migrate (step C), seed (step D), caches
+  [ ] 4. Start Reverb (supervisor), cron scheduler; nginx for OPS_DOMAIN
+  [ ] 5. MySQL grants for niabot_live (section 4.2, after step C)
+  [ ] 6. Typesense: verify collection embedding field + conversation model
+  [ ] 7. Deploy NiaBot code, .env, ingest_policy, systemd, nginx
+  [ ] 8. Magento: env.php secret, CSP frame-src, setup:upgrade/compile/deploy/flush
+  [ ] 9. Assign role csr to agents
+  [ ] 10. Smoke tests below
+  [ ] 11. Rotate leaked secrets (section 12)
+
+10.2 NiaBot
+  curl -s https://niabot.naheed.pk/api/policy/health
+  curl -sI https://niabot.naheed.pk/static/niabot-widget.js
+  curl -sI "https://niabot.naheed.pk/?embed=1" | grep -i content-security-policy
+     -> frame-ancestors 'self' https://www.naheed.pk https://naheed.pk
+  curl -s -X POST https://niabot.naheed.pk/api/chat -H "Content-Type: application/json" \
+       -d '{"message":"show me shampoo","sid":"smoke-test-1"}' | head -c 600
+  curl -s -X POST https://niabot.naheed.pk/api/chat -H "Content-Type: application/json" \
+       -d '{"message":"what is your return policy","sid":"smoke-test-1"}' | head -c 600
+  Logs: tail -f /var/www/niabot/logs/application.log   (look for "Policy domain ready",
+        "NiaBot started", "Routed to ...")
+
+10.3 naheedopsv2 + Reverb
+  curl -s https://OPS_DOMAIN/up                      -> 200
+  sudo supervisorctl status naheedops-reverb         -> RUNNING
+  ss -ltnp | grep 8080                               -> php listening on 127.0.0.1:8080
+  Websocket handshake through nginx (expect "101 Switching Protocols"):
+  curl -i -N --http1.1 \
+       -H "Connection: Upgrade" -H "Upgrade: websocket" \
+       -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==" \
+       -H "Origin: https://OPS_DOMAIN" \
+       "https://OPS_DOMAIN/app/<REVERB_APP_KEY>?protocol=7&client=js&version=8.4.0"
+  (Ctrl+C after the 101 + pusher:connection_established message)
+
+10.4 Test script: NiaBot -> ops signed call (proves NIABOT_HANDOFF_SECRET + clock)
+  Save as test_ops_signature.py and run on the NiaBot server:
+    python3 test_ops_signature.py https://OPS_DOMAIN <NIABOT_HANDOFF_SECRET>
+
+  import hashlib, hmac, sys, time, urllib.request, urllib.error
+  base, secret = sys.argv[1].rstrip("/"), sys.argv[2]
+  path = "/niabot/handoffs/0/assign"          # id 0 doesn't exist -> 404 means AUTH OK
+                                              # (it also runs one assignment pass, same as the
+                                              #  every-minute scheduler — harmless)
+  ts = str(int(time.time()))
+  sig = hmac.new(secret.encode(), f"{ts}.{path}".encode(), hashlib.sha256).hexdigest()
+  req = urllib.request.Request(base + path, data=b"{}", method="POST",
+        headers={"X-NiaBot-Timestamp": ts, "X-NiaBot-Signature": sig,
+                 "Content-Type": "application/json", "Accept": "application/json"})
+  try:
+      r = urllib.request.urlopen(req, timeout=5); print(r.status, r.read()[:300])
+  except urllib.error.HTTPError as e:
+      print(e.code, e.read()[:300])
+  # 401 Unauthorized  -> secrets differ (or config:cache not rebuilt)
+  # 401 Request expired -> server clocks differ > 5 min (fix NTP)
+  # 404 / 422 / 200   -> signature accepted
+
+10.5 Test script: NiaBot -> Reverb publish (proves REVERB_APP_* + HOST)
+  Save as test_reverb_publish.py; run on the NiaBot server:
+    python3 test_reverb_publish.py <scheme> <host> <port> <app_id> <key> <secret>
+  e.g. python3 test_reverb_publish.py https OPS_DOMAIN 443 123456 abc... xyz...
+
+  import hashlib, hmac, json, sys, time, urllib.request, urllib.error
+  scheme, host, port, app_id, key, secret = sys.argv[1:7]
+  body = json.dumps({"name": "smoke-test", "channels": ["private-handoff.0"], "data": "{}"})
+  path = f"/apps/{app_id}/events"
+  params = {"auth_key": key, "auth_timestamp": str(int(time.time())), "auth_version": "1.0",
+            "body_md5": hashlib.md5(body.encode()).hexdigest()}
+  query = "&".join(f"{k}={params[k]}" for k in sorted(params))
+  sig = hmac.new(secret.encode(), f"POST\n{path}\n{query}".encode(), hashlib.sha256).hexdigest()
+  url = f"{scheme}://{host}:{port}{path}?{query}&auth_signature={sig}"
+  req = urllib.request.Request(url, data=body.encode(), method="POST",
+                               headers={"Content-Type": "application/json"})
+  try:
+      r = urllib.request.urlopen(req, timeout=5); print(r.status, r.read())
+  except urllib.error.HTTPError as e:
+      print(e.code, e.read())
+  # 200 {}  -> OK.  401 -> key/secret/app id mismatch.  404 -> wrong app id or nginx /apps/ missing.
+
+10.6 Test script: customer token (proves Magento & NiaBot share CUSTOMER_TOKEN_SECRET)
+  python3 -c "import hmac,hashlib,sys; cid=sys.argv[1]; print(cid+'.'+hmac.new(sys.argv[2].encode(), cid.encode(), hashlib.sha256).hexdigest())" 12345 <CUSTOMER_TOKEN_SECRET>
+  php -r 'echo "12345.".hash_hmac("sha256","12345","<CUSTOMER_TOKEN_SECRET>"),PHP_EOL;'
+  Both must print the same string. Compare with niabot_token shown in the browser
+  (localStorage mage-cache-storage -> customer) for the same customer id.
+
+10.7 End-to-end handoff test
+  1. Agent (role csr) logs in to OPS_DOMAIN, opens /csr-chat, is "accepting chats".
+     DevTools -> Network -> WS: connection to wss://OPS_DOMAIN/app/... is open.
+  2. Customer logs in on www.naheed.pk, opens NiaBot, types "talk to a human"
+     (within HANDOFF_SUPPORT_START..END).
+  3. Agent gets "New customer assigned" alert; messages flow both ways instantly,
+     typing/seen indicators work. Customer DevTools: WS to OPS_DOMAIN open.
+  4. Stop Reverb (supervisorctl stop naheedops-reverb) -> both sides keep working
+     by polling. Start it again -> realtime resumes.
+  5. Agent closes chat -> customer sees rating prompt -> rating stored in
+     ncb_handoff_conversations.
+  6. Outside support hours -> NiaBot replies with the support hours, no handoff.
+
+
+================================================================================
+ 11. TROUBLESHOOTING
+================================================================================
+ Symptom                                   | Likely cause / fix
+ ------------------------------------------+---------------------------------------------------
+ NiaBot won't start: "Missing required     | DB_* empty in .env / wrong WorkingDirectory
+   environment variables"                  |
+ First request very slow / 502 at start    | DB pool warm-up (~15s) + policy warm-up; wait;
+                                           | gunicorn --timeout 120 handles it
+ Policy answers "contact support" always   | chroma index missing -> python -m scripts.ingest_policy --reset;
+                                           | check /api/policy/health
+ Shopping returns nothing / TS errors      | wrong collection, no `embeddingopenai` field, bad TS key,
+                                           | conversation model id missing (section 5)
+ Chat widget not showing on store          | CSP (script-src / frame-src), widget URL, Magento static
+                                           | deploy/cache; browser console
+ "Refused to frame" in console             | EMBED_ALLOWED_ORIGINS doesn't include the store origin
+                                           | (exact scheme+host), or nginx adds X-Frame-Options
+ Memory per device only for logged-in user | CUSTOMER_TOKEN_SECRET differs between Magento & NiaBot,
+                                           | or not set in env.php; test 10.6
+ Handoff stuck "waiting"                   | no csr agent available/accepting; scheduler cron missing;
+                                           | NiaBot OPS_BASE_URL/secret wrong (test 10.4)
+ 401 "Request expired"                     | clock skew > 5 min -> NTP
+ Agent screen shows polling, no websocket  | BROADCAST_CONNECTION != reverb, config not cached,
+                                           | Reverb not running, nginx /app/ location missing
+ WS 403 / closes immediately               | REVERB_ALLOWED_ORIGINS doesn't contain the page host
+                                           | (OPS_DOMAIN for agents, niabot.naheed.pk for customers)
+ Customer WS subscription_error            | /api/handoff/ws-auth rejected: REVERB_APP_KEY/SECRET differ
+                                           | between NiaBot and ops, or customer doesn't own handoff
+ Agent messages reach customer only by poll| NiaBot REVERB_CLIENT_* wrong; ops can't publish
+                                           | (REVERB_HOST/PORT in ops .env must reach 127.0.0.1:8080)
+ Customer messages reach agent slowly      | NiaBot can't publish: test 10.5 from NiaBot server
+ Conversations "forget" state randomly     | more than one gunicorn worker / NiaBot instance
+ Order tracking slow (2-14 s)              | sales_order relation_parent_id index missing (4.1 step B)
+
+
+================================================================================
+ 12. SECURITY NOTES FOUND DURING REVIEW (fix before / at go-live)
+================================================================================
+ 1. naheedopsv2/.env.example contains real-looking REVERB_APP_KEY / REVERB_APP_SECRET
+    values and is committed to Bitbucket. Do NOT use them on live; generate new
+    ones (section 2) and replace the example values with blanks.
+ 2. npk_ae app/code/Ceymox/TypesenseSearch/etc/config.xml contains a
+    (base64-encoded) Typesense admin API key in <total_payload>. That is an
+    existing issue, but it is the same cluster NiaBot uses — consider rotating
+    the admin key and keeping it only in core_config_data / env.php.
+ 3. NiaBot .env.example: FLASK_DEBUG=true and a guessable FLASK_SECRET_KEY —
+    live must have FLASK_DEBUG=false and a random key.
+ 4. NiaBot's README notes the old npk_shopping_chatbot .gitignore contained real
+    credentials; rotate any OpenAI/Typesense keys that were ever committed.
+ 5. Never expose ports 5001 / 8080 publicly; restrict /apps/ to NiaBot's IP.
+ 6. chmod 600 on both .env files; app/etc/env.php is already restricted by Magento.
+ 7. Use a dedicated least-privilege DB user for NiaBot (section 4.2).
+
+
+================================================================================
+ 13. UPDATING / REDEPLOYING LATER
+================================================================================
+ NiaBot:
+   cd /var/www/niabot && git pull
+   . .venv/bin/activate && pip install -r requirements.txt
+   (run any new migrations/*.sql manually first)
+   (knowledge base changed?) python -m scripts.ingest_policy
+   sudo systemctl restart niabot
+   -> restarting clears in-memory conversation state for chats mid-flow; deploy
+      in low traffic.
+
+ naheedopsv2:
+   php artisan down && git pull && composer install --no-dev --optimize-autoloader
+   php artisan migrate --force
+   php artisan optimize:clear && php artisan config:cache && php artisan route:cache && php artisan view:cache
+   php artisan reverb:restart
+   php artisan up
+
+ npk_ae:
+   standard Magento deploy (8.3).
+
+================================================================================
+ END
+================================================================================

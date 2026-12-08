@@ -28,6 +28,11 @@ class ConversationState(BaseModel):
     handoff_pending: bool = False
     pending_confirmation: Optional[str] = None
 
+    # The customer asked for a human agent and NiaBot first asked what they
+    # need help with (flows/agent_handoff.py HandoffClarifyFlow). Survives
+    # clear_state: a second request for an agent is then transferred.
+    handoff_offered: bool = False
+
     # Numbered-menu state (in-memory only). "main" while the main menu is
     # awaiting a numbered reply, "policy" while the Policy/FAQ sub-menu is.
     # None once the customer has picked an option or typed free text.
@@ -146,5 +151,7 @@ class StateManager:
         if session_id in self.sessions:
             old = self.sessions[session_id]
             self.sessions[session_id] = ConversationState(
-                language=old.language, verified_order_id=old.verified_order_id
+                language=old.language,
+                verified_order_id=old.verified_order_id,
+                handoff_offered=old.handoff_offered,
             )

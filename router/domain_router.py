@@ -130,6 +130,42 @@ _VERIFIED_ORDER_FOLLOWUP_PATTERNS = [
 ]
 
 
+# Asking for Naheed's phone number / helpline / email ("give me csr contact
+# number", "official number for phone call", "customer care ka number") is
+# a store-information question the policy bot answers - not a request to be
+# transferred to an agent.
+_CONTACT_DETAILS_RE = re.compile(
+    r"\b(helpline|hotline|uan)\b"
+    r"|\b(contact|phone|telephone|landline|whatsapp|call|calling|customer\s*(care|support|service)|csr|support)\b"
+    r"[\w\s']{0,30}?\b(numbers?|num|no\.?|details?|info|email)(?!\w)"
+    r"|\b(official|office|naheed|your|aapka|apka|aap\s+ka|ap\s+ka)\b[\w\s']{0,20}?\b(numbers?|email|contact)\b",
+    re.IGNORECASE,
+)
+# ...but not the customer's own number, or an order/ticket number.
+_NOT_CONTACT_DETAILS_RE = re.compile(
+    r"\b(my|mera|meri|mere|apna|apni|registered)\s+(phone|mobile|contact|cell|whatsapp|number|email)\b"
+    r"|\b(order|ticket|complaint|tracking|invoice)\s+(numbers?|no|num|id)\b"
+    r"|\d{4,}",
+    re.IGNORECASE,
+)
+
+
+def _asks_contact_details(message: str) -> bool:
+    return bool(_CONTACT_DETAILS_RE.search(message)) and not _NOT_CONTACT_DETAILS_RE.search(message)
+
+
+# A short "yes, transfer me" reply to NiaBot's "what do you need help with?
+# ...or I can transfer you" question (flows/agent_handoff.py).
+_HANDOFF_CONFIRM_RE = re.compile(
+    r"^\s*(yes|yeah|yep|yup|ok|okay|sure|please|plz|haan?|han\s+ji|ji|jee|g|bilkul|zaroor|theek\s+hai|thik\s+hai"
+    r"|connect(\s+me)?|transfer(\s+me)?|agent|human|(an?\s+)?agent\s+please|just\s+connect(\s+me)?"
+    r"|(i\s+)?(still\s+)?(want|prefer|need)\s+(an?\s+)?(agent|human|person)"
+    r"|agent\s+(se|say)\s+baat\s+(karni|karwa\s*do|krni)(\s+hai)?)"
+    r"[\s,.!]*(please|plz)?[\s.!]*$",
+    re.IGNORECASE,
+)
+
+
 def _is_verified_order_followup(message: str) -> bool:
     return any(re.search(p, message, re.IGNORECASE) for p in _VERIFIED_ORDER_FOLLOWUP_PATTERNS)
 
@@ -321,6 +357,17 @@ def route_message(
             _menu_result(menu.format_main_menu(), conversation_id), sid, "menu_trigger"
         )
 
+    # NiaBot just asked a customer who wanted an agent what they need: "yes" /
+    # "just connect me" transfers; anything else is handled as a new request.
+    if operations_service.take_handoff_offer(sid) and _HANDOFF_CONFIRM_RE.match(stripped):
+        return _routed(
+            _operations_result(
+                sid, stripped, conversation_id, forced_intent="agent_handoff", forced_entities={},
+            ),
+            sid,
+            "handoff_confirmed",
+        )
+
     stage = operations_service.get_menu_stage(sid)
     choice = menu.parse_selection(stripped)
 
@@ -457,6 +504,14 @@ def route_message(
             return _routed(result, sid, "policy_question_mid_flow")
         return _routed(
             _operations_result(sid, message, conversation_id), sid, "mid_flow"
+        )
+
+    # Naheed's contact number / helpline / email: the policy bot answers it.
+    if _asks_contact_details(message):
+        return _routed(
+            policy_service.handle_message(sid, message, conversation_id, entry="contact_details"),
+            sid,
+            "contact_details",
         )
 
     # "cancel"/"reset" and a bare order ID are always operations - no LLM.

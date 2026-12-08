@@ -32,3 +32,26 @@ class AgentHandoffFlow(BaseFlow):
     def is_continuation(self, intent_result: IntentResult, state: ConversationState) -> bool:
         # Agent Handoff is a terminal flow. It does not continue.
         return False
+
+
+class HandoffClarifyFlow(BaseFlow):
+    """First request for a human with no issue in progress: NiaBot asks what
+    the customer needs before transferring, since most requests (orders,
+    cancellations, complaints, refunds, products, store info, contact details)
+    it can handle itself. Asking for an agent again is transferred
+    (core/conversation_manager.py)."""
+
+    def handle(self, intent_result: IntentResult, state: ConversationState) -> FlowResponse:
+        return FlowResponse(
+            status="completed",
+            response=(
+                "I can connect you with our Customer Support team. Before I do, could you tell me briefly "
+                "what you need help with? I can sort out most things right here - tracking or cancelling "
+                "an order, complaints, refunds, finding products, store information and our contact details. "
+                "If you'd still prefer to talk to an agent, just say so and I'll transfer you."
+            ),
+            tool_request=None,
+        )
+
+    def is_continuation(self, intent_result: IntentResult, state: ConversationState) -> bool:
+        return False

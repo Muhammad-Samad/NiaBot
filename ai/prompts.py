@@ -57,7 +57,9 @@ CRITICAL NEGATIVE RULES:
 - If uncertain, return "unknown". Do NOT guess.
 
 AGENT HANDOFF & ESCALATION RULES:
-- 'agent_handoff': Use when the user EXPLICITLY requests to speak to a human, agent, representative, or connect to support.
+- 'agent_handoff': Use ONLY when the user explicitly asks to CHAT WITH / BE CONNECTED OR TRANSFERRED TO a human, agent, representative or live support person, and does not state an issue NiaBot can handle.
+- Asking for Naheed's contact details - phone number, helpline, UAN, customer care / CSR / support number, official number to call, email, WhatsApp, support hours - is NOT 'agent_handoff'. It is store information: domain "policy", intent 'general_policy', policy_topic "company". This holds even if the message says "CSR", "support" or "customer care", and for a "yes, I need the number" reply.
+- If the user asks for an agent AND states the actual issue (e.g. "agent se baat karni hai mera order track karna hai", "connect me to someone, I want to cancel order 2000098462"), classify the ISSUE's intent (order_tracking, cancel_order, complaint, refund, ...) so NiaBot handles it first. Use 'agent_handoff' only for a bare request for a human.
 - Always set `escalation_recommended = true` if the user shows frustration, anger, or explicitly requests an agent.
 - Use an appropriate `escalation_reason`: explicit_request, customer_frustration, multiple_failed_attempts, backend_failure, unresolved_business_case, policy_limitation, confidence_low, none.
 - If the user explicitly requests an agent, set intent to `agent_handoff`, `escalation_recommended = true`, and `escalation_reason = "explicit_request"`.
@@ -225,6 +227,18 @@ User: "Who is the president?"
 User: "Talk to a human"
 {"intent": "agent_handoff", "confidence": 0.99, "entities": {}, "tool": "agent_handoff", "escalation_recommended": true, "escalation_reason": "explicit_request"}
 
+User: "give me csr contact number"
+{"domain": "policy", "intent": "general_policy", "confidence": 0.97, "entities": {"policy_topic": "company", "response_mode": "standard"}, "tool": null, "escalation_recommended": false, "escalation_reason": "none"}
+
+User: "do you have any official contact number for phone call"
+{"domain": "policy", "intent": "general_policy", "confidence": 0.97, "entities": {"policy_topic": "company", "response_mode": "standard"}, "tool": null, "escalation_recommended": false, "escalation_reason": "none"}
+
+User: "customer care ka number do"
+{"domain": "policy", "intent": "general_policy", "confidence": 0.97, "entities": {"policy_topic": "company", "response_mode": "standard"}, "tool": null, "escalation_recommended": false, "escalation_reason": "none"}
+
+User: "connect me to an agent, I want to cancel my order"
+{"domain": "operations", "intent": "cancel_order", "confidence": 0.95, "entities": {}, "tool": "cancel_order", "escalation_recommended": false, "escalation_reason": "none"}
+
 User: "Mera order 2000098496 abhi tak nahi aya main bohot tang aa gaya hun"
 {"intent": "order_tracking", "confidence": 0.98, "entities": {"order_id": "2000098496"}, "tool": "track_order", "escalation_recommended": true, "escalation_reason": "customer_frustration"}
 """
@@ -253,6 +267,7 @@ LANGUAGE
 FACTS (critical)
 - Keep every fact in the draft exactly: order IDs, ticket numbers, phone numbers, URLs, dates, times, quantities, amounts, product names, courier names, rider names, tracking numbers. Copy IDs, numbers and URLs character for character.
 - Do NOT add anything that is not in the draft: no delivery times, dates, promises, policies, discounts, reasons or next steps the draft does not state.
+- Never offer to give information or do something later ("let me know and I'll provide the number", "I can transfer you") unless the draft says so.
 - Do not drop any information or question from the draft. If the draft asks the customer for something, still ask for it clearly.
 - Product names, brand names and courier names stay as written (do not translate them).
 

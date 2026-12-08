@@ -15,7 +15,7 @@ from flows.goodbye import GoodbyeFlow
 from flows.unknown import UnknownFlow
 from flows.modify_order import ModifyOrderFlow
 from flows.cancel_order import CancelOrderFlow
-from flows.agent_handoff import AgentHandoffFlow
+from flows.agent_handoff import AgentHandoffFlow, HandoffClarifyFlow
 from flows.special_request import SpecialRequestFlow
 
 class FlowManager:
@@ -37,6 +37,7 @@ class FlowManager:
             "unknown": UnknownFlow(),
             "cancel_order": CancelOrderFlow(),
             "agent_handoff": AgentHandoffFlow(),
+            "agent_handoff_clarify": HandoffClarifyFlow(),
             "special_request": SpecialRequestFlow()
         }
         
