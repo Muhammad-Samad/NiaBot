@@ -34,8 +34,10 @@ together" section below for details.
     `ncb_conversation_messages`, `ncb_conversation_sessions`,
     `ncb_intent_logs`, `ncb_audit_logs`, the memory tables, and the legacy
     `ncb_cart_items` / `ncb_orders` / `ncb_order_items` (see `SQL_SETUP.sql`
-    for the DDL; existing installs must run the files in `migrations/` — see
-    "Policy domain" below — and [docs/DATABASE.md](docs/DATABASE.md))
+    for the base DDL; then run `python -m scripts.migrate` to apply the
+    files in `migrations/`, like `php artisan migrate` — `status`, `--pretend`
+    and `make <name>` work too; see [scripts/migrate.py](scripts/migrate.py)
+    and [docs/DATABASE.md](docs/DATABASE.md))
   - the Magento order-tracking schema the operations flows query
     (`sales_order`, `sales_order_item`, `sales_order_address`,
     `sales_order_payment`, `sales_creditmemo`, `nhd_sales_order_additionals`,
@@ -254,7 +256,7 @@ Once a session has been idle for `MEMORY_IDLE_MINUTES`, it is summarized into
 live in `ncb_chat_customer_memory`; they are added live and consolidated at
 summary time. When a returning customer opens a fresh chat, `/api/welcome`
 offers to continue their last shopping need. `POST /api/memory/forget` deletes
-the customer's memory. Schema: `migrations/add_conversation_memory.sql`.
+the customer's memory. Schema: `migrations/2026_10_20_131638_add_conversation_memory.sql`.
 
 **Regression check:** `python -m scripts.eval_conversations` runs scripted
 multi-turn conversations through the understanding step (no DB or Typesense)
@@ -308,7 +310,7 @@ question, similarity score). Turns that reach policy through operations'
 `general_policy` intent are saved by operations with `intent='general_policy'`
 and the same metadata.
 
-**Database changes:** run `migrations/add_policy_domain_columns.sql` on
+**Database changes:** `python -m scripts.migrate` applies `migrations/2026_10_02_165025_add_policy_domain_columns.sql` on
 existing databases **before** deploying this version — it adds
 `ncb_conversation_messages.domain` (written for every turn) and
 `ncb_conversation_sessions.ended_at` (written when a session closes).

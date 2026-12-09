@@ -2,6 +2,14 @@
 -- Naheed Shopping Assistant - MySQL Setup
 -- Run this in MySQL Workbench before starting the app
 --
+-- This is the BASE schema. After it, run the migrations (like Laravel's
+-- `php artisan migrate`) from the project root:
+--     python -m scripts.migrate --pretend   (review the SQL)
+--     python -m scripts.migrate
+-- Migrations whose changes are already in this file are detected and skipped.
+-- New schema changes go in a NEW migration (python -m scripts.migrate make
+-- add_xyz), not here.
+--
 -- All NiaBot-owned tables are prefixed `ncb_`. Magento tables (sales_order*,
 -- nhd_*, nop_*, ...) are NOT created here - they belong to the store.
 -- ============================================================
@@ -13,7 +21,7 @@
 -- ─── Bot Sessions ─────────────────────────────────────────────────────────────
 -- One row per chat thread (client-supplied sid). Holds per-session state:
 -- the Typesense conversation thread, last topic, and (via
--- migrations/add_conversation_memory.sql) conversation_state + customer_key.
+-- migrations/2026_10_20_131638_add_conversation_memory.sql) conversation_state + customer_key.
 CREATE TABLE IF NOT EXISTS ncb_bot_sessions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     session_id VARCHAR(64) NOT NULL UNIQUE, -- client-supplied id (browser localStorage), not Flask cookie session
@@ -29,8 +37,8 @@ CREATE TABLE IF NOT EXISTS ncb_bot_sessions (
 -- the last_topic column, run this once (ignore the error if it's already there):
 -- ALTER TABLE ncb_bot_sessions ADD COLUMN last_topic VARCHAR(512) NULL;
 
--- Conversational context + long-term memory: run
--- migrations/add_conversation_memory.sql (adds ncb_bot_sessions.conversation_state
+-- Conversational context + long-term memory come from the migration
+-- 2026_10_20_131638_add_conversation_memory.sql (adds ncb_bot_sessions.conversation_state
 -- and customer_key, plus ncb_chat_customer_memory and ncb_chat_conversation_summaries).
 
 -- ─── LEGACY: Cart Items / Orders / Order Items ────────────────────────────────
@@ -93,7 +101,7 @@ CREATE TABLE IF NOT EXISTS ncb_conversation_messages (
     session_id VARCHAR(64) NOT NULL,
     ts_conversation_id VARCHAR(128) NOT NULL, -- Typesense conversation_id (or app.py's fallback id)
     customer_id INT UNSIGNED NULL, -- verified Naheed customer id, NULL for guests/devices
-    role ENUM('user', 'assistant') NOT NULL,
+    role VARCHAR(20) NOT NULL, -- user | assistant | agent | system (agent/system = human handoff)
     message TEXT NOT NULL,
     products_json LONGTEXT NULL, -- JSON array of product cards (assistant only)
     cart_action_json TEXT NULL, -- JSON cart action if any
@@ -108,16 +116,20 @@ CREATE TABLE IF NOT EXISTS ncb_conversation_messages (
 ) ENGINE = InnoDB;
 
 -- Human-agent handoff (domains/handoff): naheedopsv2's Laravel migrations
--- extend this table (role ENUM adds 'agent' and 'system'; new columns
--- handoff_id, agent_id) and create ncb_handoff_conversations and
--- ncb_csr_additional. Run them from naheedopsv2 (php artisan migrate).
+-- extend this table (new columns handoff_id, agent_id) and create
+-- ncb_handoff_conversations and ncb_csr_additional (their `status` columns are
+-- VARCHAR(20), not ENUM). Run them from naheedopsv2 (php artisan migrate).
+--
+-- If upgrading an existing install where role is still an ENUM, run once:
+-- ALTER TABLE ncb_conversation_messages MODIFY role VARCHAR(20) NOT NULL;
 
--- If upgrading an existing install, run migrations/add_policy_domain_columns.sql
--- (adds ncb_conversation_messages.domain and ncb_conversation_sessions.ended_at)
--- and migrations/add_ts_conversation_id_and_customer_id.sql.
+-- Upgrading an existing install: `python -m scripts.migrate` applies
+-- 2026_10_02_165025_add_policy_domain_columns.sql (ncb_conversation_messages.domain,
+-- ncb_conversation_sessions.ended_at) and
+-- 2026_11_12_174652_add_ts_conversation_id_and_customer_id.sql when missing.
 
 -- ─── Conversation Sessions (operations/policy log, one row per sid) ───────────
-CREATE TABLE `ncb_conversation_sessions` (
+CREATE TABLE IF NOT EXISTS `ncb_conversation_sessions` (
     `id` INT(10) NOT NULL AUTO_INCREMENT,
     `session_id` VARCHAR(255) NOT NULL COLLATE 'utf8mb4_unicode_ci',
     `customer_identifier` VARCHAR(255) NULL DEFAULT NULL COLLATE 'utf8mb4_unicode_ci',
@@ -144,7 +156,7 @@ CREATE TABLE `ncb_conversation_sessions` (
 -- intent = 'policy_query' and `metadata` holds the RAG details:
 -- {domain, entry, model, grounded, standalone_question, sources[]}.
 -- conversation_id = ncb_conversation_sessions.id (NOT the Typesense id).
-CREATE TABLE `ncb_intent_logs` (
+CREATE TABLE IF NOT EXISTS `ncb_intent_logs` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `conversation_id` INT NOT NULL,
     `customer_id` INT UNSIGNED NULL DEFAULT NULL,
@@ -165,7 +177,7 @@ CREATE TABLE `ncb_intent_logs` (
 ) ENGINE = InnoDB;
 
 -- ─── Audit Logs ───────────────────────────────────────────────────────────────
-CREATE TABLE `ncb_audit_logs` (
+CREATE TABLE IF NOT EXISTS `ncb_audit_logs` (
     `id` INT(10) NOT NULL AUTO_INCREMENT,
     `timestamp` DATETIME NULL DEFAULT CURRENT_TIMESTAMP,
     `request_id` VARCHAR(50) NOT NULL COLLATE 'utf8mb4_unicode_ci',

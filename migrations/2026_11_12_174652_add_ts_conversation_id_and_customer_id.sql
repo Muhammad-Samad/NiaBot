@@ -1,3 +1,10 @@
+-- Skip guards for scripts/migrate.py: if ALL of these already exist the
+-- migration is recorded as ran without executing (fresh DB from SQL_SETUP.sql,
+-- or applied by hand before the runner existed).
+-- @skip-if column ncb_bot_sessions.ts_conversation_id
+-- @skip-if column ncb_conversation_messages.customer_id
+-- @skip-if column ncb_intent_logs.customer_id
+
 -- ============================================================
 -- Typesense conversation id column + integer customer_id columns
 --

@@ -1,3 +1,8 @@
+-- Skip guards for scripts/migrate.py: if ALL of these already exist the
+-- migration is recorded as ran without executing (fresh DB from SQL_SETUP.sql,
+-- or applied by hand before the runner existed).
+-- @skip-if index sales_order.IDX_SALES_ORDER_RELATION_PARENT_ID
+
 -- Index for order tracking: child-order lookups by parent.
 --
 -- OrderRepository.get_order_by_increment_id finds child orders with

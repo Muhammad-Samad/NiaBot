@@ -1,3 +1,9 @@
+-- Skip guards for scripts/migrate.py: if ALL of these already exist the
+-- migration is recorded as ran without executing (fresh DB from SQL_SETUP.sql,
+-- or applied by hand before the runner existed).
+-- @skip-if column ncb_conversation_messages.domain
+-- @skip-if column ncb_conversation_sessions.ended_at
+
 -- Policy domain integration: record which domain handled each chat turn, and
 -- add the ncb_conversation_sessions.ended_at column the app already writes.
 --

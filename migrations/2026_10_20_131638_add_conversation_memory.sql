@@ -1,3 +1,10 @@
+-- Skip guards for scripts/migrate.py: if ALL of these already exist the
+-- migration is recorded as ran without executing (fresh DB from SQL_SETUP.sql,
+-- or applied by hand before the runner existed).
+-- @skip-if column ncb_bot_sessions.conversation_state
+-- @skip-if table ncb_chat_customer_memory
+-- @skip-if table ncb_chat_conversation_summaries
+
 -- ============================================================
 -- Conversational context + long-term customer memory
 -- (domains/shopping/conversation.py, services/memory_service.py)

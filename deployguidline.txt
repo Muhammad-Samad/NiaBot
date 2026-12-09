@@ -234,26 +234,34 @@ Reminder: NiaBot, naheedopsv2 and Magento all use LIVE_DB.
 
 4.1 Order of execution (fresh live DB without any ncb_* tables)
   Step A  NiaBot base tables:  SQL_SETUP.sql
-          !! EDIT FIRST: delete/comment lines 9 and 11:
-               CREATE DATABASE IF NOT EXISTS naheed_db ...
-               USE naheed_db;
-             then run it against LIVE_DB:
-               mysql -h <host> -u <admin> -p LIVE_DB < SQL_SETUP.sql
-          (ncb_conversation_sessions / ncb_intent_logs / ncb_audit_logs use plain
-           CREATE TABLE — they will error if they already exist; that's fine on
-           a re-run, just skip them.)
+          Run it with the Python runner (DB from .env; CREATE DATABASE / USE
+          are already commented out in the file):
+               python -m scripts.setup_db --pretend          # review
+               python -m scripts.setup_db --user <admin>     # create tables
+          Add --migrate to run Step B right after it. Safe to re-run: every
+          table is CREATE TABLE IF NOT EXISTS (existing tables are untouched).
            
-  Step B  NiaBot migrations (run ONLY the parts whose columns are missing —
-          SQL_SETUP.sql already contains some of them; use the check in 4.3):
-            migrations/add_conversation_memory.sql
+  Step B  NiaBot migrations, with the runner (like `php artisan migrate`), from
+          the NiaBot folder with its venv and .env in place:
+            python -m scripts.migrate --pretend   # review SQL first
+            python -m scripts.migrate             # run pending migrations
+            python -m scripts.migrate status      # what ran / what is pending
+          The niabot_live user (4.2) has no ALTER/CREATE rights, so run it as
+          an admin user:  python -m scripts.migrate --user <admin>
+          (password prompted, or set MIGRATE_DB_PASSWORD). It records each
+          file in ncb_migrations, so later deploys only run NEW files.
+          Files whose changes already exist (in SQL_SETUP.sql, or applied by
+          hand) are detected by their "-- @skip-if" lines and recorded as
+          skipped. Current migrations:
+            migrations/2026_10_20_131638_add_conversation_memory.sql
                 -> ncb_bot_sessions.conversation_state, customer_key
                 -> tables ncb_chat_customer_memory, ncb_chat_conversation_summaries
                 (NOT in SQL_SETUP: always needed on a fresh DB)
-            migrations/add_policy_domain_columns.sql
+            migrations/2026_10_02_165025_add_policy_domain_columns.sql
                 -> already in SQL_SETUP (domain, ended_at) — skip on fresh DB
-            migrations/add_ts_conversation_id_and_customer_id.sql
+            migrations/2026_11_12_174652_add_ts_conversation_id_and_customer_id.sql
                 -> already in SQL_SETUP — skip on fresh DB
-            migrations/add_sales_order_relation_parent_id_index.sql
+            migrations/2026_09_29_141253_add_sales_order_relation_parent_id_index.sql
                 -> index on Magento sales_order (big table, online build,
                    ALGORITHM=INPLACE LOCK=NONE). Run in low traffic. Strongly
                    recommended: without it every order-tracking call is a full
@@ -267,7 +275,7 @@ Reminder: NiaBot, naheedopsv2 and Magento all use LIVE_DB.
           Creates/changes:
             ncb_csr_additional (+ is_accepting_chats)
             ncb_handoff_conversations (+ customer_last_read_id, rating cols)
-            ncb_conversation_messages: role ENUM += 'agent','system'; handoff_id, agent_id
+            ncb_conversation_messages: role -> VARCHAR(20); handoff_id, agent_id
           NOTE: migration file "2026_14_09_000000_alter_coloumn_nop_whatsapp_message_queue.php"
           has an invalid month (14); it still runs (sorted last). Check with
           `php artisan migrate:status` that it is what you expect on live.

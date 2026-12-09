@@ -90,7 +90,7 @@ erDiagram
         varchar session_id "sid"
         varchar ts_conversation_id "Typesense id"
         int customer_id "idx"
-        enum role "user | assistant"
+        varchar role "user | assistant | agent | system"
         text message
         longtext products_json "product cards"
         text cart_action_json
@@ -274,12 +274,12 @@ This deletes the customer's `ncb_chat_customer_memory` and `ncb_chat_conversatio
 
 | Table | Defined in | Written by | Purpose |
 |---|---|---|---|
-| `ncb_bot_sessions` | SQL_SETUP.sql + `add_conversation_memory.sql` + `add_ts_conversation_id_and_customer_id.sql` | shopping repository, memory_service | **One row per `sid`.** Holds the Typesense thread (`ts_conversation_id`), last topic, structured shopping state, the owner `customer_key` and `customer_id`. |
-| `ncb_conversation_messages` | SQL_SETUP.sql + `add_policy_domain_columns.sql` + `add_ts_conversation_id_and_customer_id.sql` | `app.py` → `save_conversation_message()` | Unified transcript (see §4) |
+| `ncb_bot_sessions` | SQL_SETUP.sql + `2026_10_20_131638_add_conversation_memory.sql` + `2026_11_12_174652_add_ts_conversation_id_and_customer_id.sql` | shopping repository, memory_service | **One row per `sid`.** Holds the Typesense thread (`ts_conversation_id`), last topic, structured shopping state, the owner `customer_key` and `customer_id`. |
+| `ncb_conversation_messages` | SQL_SETUP.sql + `2026_10_02_165025_add_policy_domain_columns.sql` + `2026_11_12_174652_add_ts_conversation_id_and_customer_id.sql` | `app.py` → `save_conversation_message()` | Unified transcript (see §4) |
 | `ncb_conversation_sessions` | SQL_SETUP.sql | ConversationService | One row per `sid`, for the operations and policy log. Tracks `status` (active/closed/escalated) and timestamps. |
-| `ncb_intent_logs` | SQL_SETUP.sql + `add_ts_conversation_id_and_customer_id.sql` | ConversationService | Operations and policy turns with intent, flow, confidence and metadata (see §4) |
-| `ncb_chat_customer_memory` | `add_conversation_memory.sql` | memory_service | Long-term facts per customer |
-| `ncb_chat_conversation_summaries` | `add_conversation_memory.sql` | memory_service | One summary per past session |
+| `ncb_intent_logs` | SQL_SETUP.sql + `2026_11_12_174652_add_ts_conversation_id_and_customer_id.sql` | ConversationService | Operations and policy turns with intent, flow, confidence and metadata (see §4) |
+| `ncb_chat_customer_memory` | `2026_10_20_131638_add_conversation_memory.sql` | memory_service | Long-term facts per customer |
+| `ncb_chat_conversation_summaries` | `2026_10_20_131638_add_conversation_memory.sql` | memory_service | One summary per past session |
 | `ncb_audit_logs` | SQL_SETUP.sql | [services/audit_service.py](../services/audit_service.py) | Security and system events (rate limits, exceptions, order and complaint actions), with `request_id`, `session_id`, `order_id`, `complaint_id` |
 
 ### Legacy (defined, but no longer written)

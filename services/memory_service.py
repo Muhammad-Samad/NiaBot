@@ -1,6 +1,6 @@
 """memory_service.py - Long-term customer memory across chat sessions.
 
-Three layers (see migrations/add_conversation_memory.sql):
+Three layers (see migrations/2026_10_20_131638_add_conversation_memory.sql):
   * short-term  – the last few messages + structured need of the CURRENT
                   session (domains/shopping: ncb_conversation_messages,
                   ncb_bot_sessions.conversation_state). Not handled here.
