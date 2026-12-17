@@ -3,13 +3,18 @@
  *
  * Install by pasting this just before </body>:
  *
- *   <script src="https://niabot.naheed.pk/static/niabot-widget.js" async></script>
+ *   <script src="https://<NIABOT_DOMAIN>/static/niabot-widget.js" async></script>
+ *
+ * NIABOT_DOMAIN is whatever host serves NiaBot on that server (staging/live).
+ * The widget reads its own origin from this script URL, so nothing else here
+ * has to change when the domain changes.
  *
  * Optional settings, set BEFORE the script tag:
  *
  *   <script>
  *     window.NiaBotSettings = {
  *       position: 'right',           // 'right' (default) or 'left'
+       botUrl: 'https://<NIABOT_DOMAIN>', // only if the script URL can't be detected
  *       customerToken: '<id>.<sig>', // signed logged-in customer id (same as ?ct=)
  *       // Adds a product to the HOST website's cart (NiaBot has no cart of its
  *       // own). Called when the customer presses "+ Add" on a product card:
@@ -29,7 +34,7 @@
  *
  * The chat itself is the normal NiaBot page ("/?embed=1") in an iframe, so
  * every feature (shopping, orders, complaints, uploads, memory) works exactly
- * as on niabot.naheed.pk, and the host page's CSS/JS can't affect it. The
+ * as on the NiaBot site itself, and the host page's CSS/JS can't affect it. The
  * iframe talks to this script with postMessage (see the message listener).
  */
 (function () {
@@ -37,12 +42,18 @@
   if (window.__niabotWidgetLoaded) return;
   window.__niabotWidgetLoaded = true;
 
-  // Bot origin = wherever this script was served from.
+  var settings = window.NiaBotSettings || {};
+
+  // Bot origin = wherever this script was served from (so the same file works
+  // on staging and live domains). settings.botUrl is only a fallback.
   var script = document.currentScript
     || document.querySelector('script[src*="niabot-widget.js"]');
-  var BOT_URL = new URL(script ? script.src : 'https://niabot.naheed.pk/').origin;
-
-  var settings = window.NiaBotSettings || {};
+  var botSrc = script ? script.src : settings.botUrl;
+  if (!botSrc) {
+    if (window.console) console.error('NiaBot: cannot find bot URL; set NiaBotSettings.botUrl');
+    return;
+  }
+  var BOT_URL = new URL(botSrc, location.href).origin;
   var side = settings.position === 'left' ? 'left' : 'right';
   var customerToken = settings.customerToken || window.NIABOT_CUSTOMER_TOKEN || '';
   var hostAddToCart = typeof settings.addToCart === 'function' ? settings.addToCart : null;

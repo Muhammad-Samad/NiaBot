@@ -2,13 +2,17 @@
  NIABOT + CRM (naheedopsv2) + MAGENTO (npk_ae) — LIVE DEPLOYMENT GUIDE
 ================================================================================
 Covers:
-  1. NiaBot        (Python/Flask, repo: NiaBot)            -> https://niabot.naheed.pk
+  1. NiaBot        (Python/Flask, repo: NiaBot)            -> https://NIABOT_DOMAIN
   2. naheedopsv2   (Laravel 12 CRM + Reverb websocket)     -> https://one.naheed.pk/
   3. npk_ae        (Magento 2.4.7 storefront, hosts widget) -> https://www.naheed.pk
 
 Placeholders used below (replace everywhere):
-  NIABOT_DOMAIN = niabot.naheed.pk     (hard-coded in Magento widget + CSP; if you
-                                        change it, see section 8.4)
+  NIABOT_DOMAIN = host NiaBot is served on, per server, e.g.
+                    staging: markniabot.naheed.pk
+                    live:    niabot.naheed.pk
+                  NiaBot code does not hard-code it (the widget reads it from
+                  its own script URL). Set it in: nginx + certbot, naheedopsv2
+                  REVERB_ALLOWED_ORIGINS, Magento widget + CSP (section 8.4).
   OPS_DOMAIN    = the live naheedopsv2 domain (https://one.naheed.pk/)
   STORE_ORIGIN  = https://www.naheed.pk  (and https://naheed.pk if used)
   LIVE_DB       = the live MySQL database (the one holding Magento sales_order*,
@@ -188,7 +192,7 @@ different servers — both cases are covered.
   sudo timedatectl set-timezone Asia/Karachi   # optional; app TZs are explicit
 
   TLS: sudo apt install -y certbot python3-certbot-nginx
-       sudo certbot --nginx -d niabot.naheed.pk
+       sudo certbot --nginx -d NIABOT_DOMAIN
        sudo certbot --nginx -d OPS_DOMAIN
 
 3.2 NiaBot server
@@ -619,9 +623,9 @@ multiple servers behind a load balancer would split a user's conversation.
   REVERB_CLIENT_SCHEME=https
 
   # Hosts allowed to open sockets: agents (ops) + customers (iframe on niabot)
-  REVERB_ALLOWED_ORIGINS=OPS_DOMAIN,niabot.naheed.pk
+  REVERB_ALLOWED_ORIGINS=OPS_DOMAIN,NIABOT_DOMAIN
 
-  CSR_AGENT_QUEUE_LIMIT=1           # memory: one customer per agent (example has 3)
+  CSR_AGENT_QUEUE_LIMIT=3           # memory: one customer per agent (example has 3)
   CSR_SHOW_RATINGS_TO_AGENTS=true   # or false
 
   !! Do NOT put a comment on the same line as a value
@@ -711,9 +715,9 @@ Files involved (already committed in npk_ae):
   No secret = no token: chat still works but memory is per-device only.
 
 8.2 CSP — add frame-src for the chat iframe
-  csp_whitelist.xml already allows niabot.naheed.pk in script-src and
+  csp_whitelist.xml already allows niabot.naheed.pk (live) in script-src and
   script-src-elem, but NOT in frame-src. Add inside <policy id="frame-src"><values>:
-      <value id="frame-niabot" type="host">niabot.naheed.pk</value>
+      <value id="frame-niabot" type="host">NIABOT_DOMAIN</value>
   (If storefront CSP is report-only you'll only see console reports, but add it
    anyway so it doesn't break when CSP is enforced.)
 
@@ -730,7 +734,7 @@ Files involved (already committed in npk_ae):
   Then re-check the sales_order index (section 4.4).
 
 8.4 Widget URL
-  niabot_widget.phtml loads 'https://niabot.naheed.pk/static/niabot-widget.js'
+  niabot_widget.phtml loads 'https://NIABOT_DOMAIN/static/niabot-widget.js'
   (hard-coded). The widget derives the bot origin from its own script URL, so
   if you use another domain change it here AND in csp_whitelist.xml AND in
   EMBED_ALLOWED_ORIGINS / REVERB_ALLOWED_ORIGINS.
@@ -752,16 +756,16 @@ Files involved (already committed in npk_ae):
 
   server {
       listen 80;
-      server_name niabot.naheed.pk;
+      server_name NIABOT_DOMAIN;
       return 301 https://$host$request_uri;
   }
 
   server {
       listen 443 ssl http2;
-      server_name niabot.naheed.pk;
+      server_name NIABOT_DOMAIN;
 
-      ssl_certificate     /etc/letsencrypt/live/niabot.naheed.pk/fullchain.pem;
-      ssl_certificate_key /etc/letsencrypt/live/niabot.naheed.pk/privkey.pem;
+      ssl_certificate     /etc/letsencrypt/live/NIABOT_DOMAIN/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/NIABOT_DOMAIN/privkey.pem;
 
       # complaint image uploads (/api/upload)
       client_max_body_size 10M;
@@ -892,13 +896,13 @@ Files involved (already committed in npk_ae):
   [ ] 11. Rotate leaked secrets (section 12)
 
 10.2 NiaBot
-  curl -s https://niabot.naheed.pk/api/policy/health
-  curl -sI https://niabot.naheed.pk/static/niabot-widget.js
-  curl -sI "https://niabot.naheed.pk/?embed=1" | grep -i content-security-policy
+  curl -s https://NIABOT_DOMAIN/api/policy/health
+  curl -sI https://NIABOT_DOMAIN/static/niabot-widget.js
+  curl -sI "https://NIABOT_DOMAIN/?embed=1" | grep -i content-security-policy
      -> frame-ancestors 'self' https://www.naheed.pk https://naheed.pk
-  curl -s -X POST https://niabot.naheed.pk/api/chat -H "Content-Type: application/json" \
+  curl -s -X POST https://NIABOT_DOMAIN/api/chat -H "Content-Type: application/json" \
        -d '{"message":"show me shampoo","sid":"smoke-test-1"}' | head -c 600
-  curl -s -X POST https://niabot.naheed.pk/api/chat -H "Content-Type: application/json" \
+  curl -s -X POST https://NIABOT_DOMAIN/api/chat -H "Content-Type: application/json" \
        -d '{"message":"what is your return policy","sid":"smoke-test-1"}' | head -c 600
   Logs: tail -f /var/www/niabot/logs/application.log   (look for "Policy domain ready",
         "NiaBot started", "Routed to ...")
@@ -1004,7 +1008,7 @@ Files involved (already committed in npk_ae):
  Agent screen shows polling, no websocket  | BROADCAST_CONNECTION != reverb, config not cached,
                                            | Reverb not running, nginx /app/ location missing
  WS 403 / closes immediately               | REVERB_ALLOWED_ORIGINS doesn't contain the page host
-                                           | (OPS_DOMAIN for agents, niabot.naheed.pk for customers)
+                                           | (OPS_DOMAIN for agents, NIABOT_DOMAIN for customers)
  Customer WS subscription_error            | /api/handoff/ws-auth rejected: REVERB_APP_KEY/SECRET differ
                                            | between NiaBot and ops, or customer doesn't own handoff
  Agent messages reach customer only by poll| NiaBot REVERB_CLIENT_* wrong; ops can't publish
