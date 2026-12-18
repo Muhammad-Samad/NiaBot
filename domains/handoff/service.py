@@ -15,6 +15,7 @@ once the agent closes the conversation in naheedopsv2.
 
 import hashlib
 import hmac
+import re
 import threading
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
@@ -56,8 +57,93 @@ UNAVAILABLE_TEXT = (
 )
 
 
+# Technical failure (AI/search down): NiaBot apologises and ASKS before
+# transferring; the handoff starts only once the customer accepts. The
+# numbered options render as buttons in the widget (static/js/options.js).
+OFFER_TEXT = (
+    "I'm really sorry, our AI assistant is not available right now due to a technical issue, so I'm "
+    "unable to help with your request at the moment. We apologize for the inconvenience.\n\n"
+    "If you'd like, I can connect you with our Naheed Customer Support team and an agent will assist "
+    "you right here in this chat.\n\n"
+    "Please choose an option:\n"
+    "1. Yes, connect me to Customer Support\n"
+    "2. No, thanks"
+)
+OFFER_DECLINED_TEXT = (
+    "No problem. Sorry again for the trouble - please try again in a little while. "
+    "If you need help sooner, just ask me to connect you with Customer Support."
+)
+# Key in ncb_bot_sessions.conversation_state holding a pending offer.
+_OFFER_KEY = "handoff_offer"
+
+_YES_RE = re.compile(
+    r"^\s*(1|yes|y|yeah|yep|yup|sure|ok|okay|please|haan|han|ha|haa|ji|jee|jii|g|zaroor|zarur|"
+    r"theek hai|thik hai|connect|connect me)\b",
+    re.IGNORECASE,
+)
+_NO_RE = re.compile(
+    r"^\s*(2|no|n|nope|nah|na|nahi|nahin|nai|not now|later|no thanks|no thank you)\b"
+    r"|\b(don'?t|do not|nahi|nahin)\b",
+    re.IGNORECASE,
+)
+
+
 def enabled() -> bool:
     return HANDOFF_ENABLED
+
+
+# ─── Ask-first transfer (technical failure) ───────────────────────────────────
+def needs_consent(reason: str) -> bool:
+    """Reasons where the customer is asked before being transferred."""
+    return reason == detector.TECHNICAL_FAILURE
+
+
+def offer(
+    sid: str,
+    conversation_id: str,
+    customer_id: int | None,
+    user_msg: str,
+    reason: str,
+    detail: str | None,
+) -> dict:
+    """Apologises that the AI is unavailable and offers a transfer. The offer
+    is remembered on the session; take_offer_reply() handles the answer."""
+    state = chat_repository.get_conversation_state(sid)
+    state[_OFFER_KEY] = {"reason": reason, "detail": detail}
+    chat_repository.set_conversation_state(sid, state)
+    logger.info(f"Handoff offered: reason={reason} sid={sid}")
+    return _ai_reply(sid, conversation_id, customer_id, user_msg, OFFER_TEXT)
+
+
+def take_offer_reply(sid: str, user_msg: str) -> tuple[str, tuple[str, str | None] | None] | None:
+    """When a transfer offer is pending, consumes it (it is valid for one
+    reply only) and returns:
+      ("accept",  (reason, detail)) - customer agreed: start the handoff
+      ("decline", None)             - customer said no
+    None when no offer is pending or the reply is neither (the message then
+    goes to NiaBot as usual)."""
+    try:
+        state = chat_repository.get_conversation_state(sid)
+    except Exception:
+        return None
+    pending = state.pop(_OFFER_KEY, None)
+    if not pending:
+        return None
+    chat_repository.set_conversation_state(sid, state)
+
+    text = (user_msg or "").strip()
+    if _NO_RE.search(text):
+        return "decline", None
+    if _YES_RE.search(text):
+        return "accept", (pending.get("reason") or detector.TECHNICAL_FAILURE, pending.get("detail"))
+    return None
+
+
+def decline_response(
+    sid: str, conversation_id: str, customer_id: int | None, user_msg: str
+) -> dict:
+    logger.info(f"Handoff offer declined: sid={sid}")
+    return _ai_reply(sid, conversation_id, customer_id, user_msg, OFFER_DECLINED_TEXT)
 
 
 # ─── Support working hours ────────────────────────────────────────────────────

@@ -127,6 +127,20 @@ def chat():
             active_handoff, sid, fallback_conv_id, user_msg, customer_id,
         ))
 
+    # NiaBot offered a transfer last turn (technical failure): this message
+    # is the customer's answer. Anything other than yes/no goes to NiaBot.
+    offer_reply = handoff_service.take_offer_reply(sid, user_msg)
+    if offer_reply:
+        decision, trigger = offer_reply
+        if decision == "decline":
+            return jsonify(handoff_service.decline_response(sid, fallback_conv_id, customer_id, user_msg))
+        handoff = _start_handoff(
+            sid, fallback_conv_id, customer_key, customer_id, user_msg, trigger[0], trigger[1], None,
+            confirmed=True,
+        )
+        if handoff:
+            return jsonify(handoff)
+
     try:
         result = domain_router.route_message(sid, user_msg, client_conv_id, customer_key=customer_key)
     except Exception as e:
@@ -171,9 +185,12 @@ def chat():
     })
 
 
-def _start_handoff(sid, conversation_id, customer_key, customer_id, user_msg, reason, detail, ai_answer):
+def _start_handoff(sid, conversation_id, customer_key, customer_id, user_msg, reason, detail, ai_answer,
+                   confirmed=False):
     """Queues a human-support handoff and returns the /api/chat payload, or
-    None when handoff is disabled/unavailable (NiaBot's own reply is used)."""
+    None when handoff is disabled/unavailable (NiaBot's own reply is used).
+    For a technical failure the customer is first asked (handoff_service.offer)
+    unless `confirmed` - they already accepted that offer."""
     try:
         if not handoff_service.enabled():
             # Live chat support switched off: an explicit request for an agent
@@ -185,6 +202,8 @@ def _start_handoff(sid, conversation_id, customer_key, customer_id, user_msg, re
         closed = handoff_service.after_hours_response(sid, conversation_id, customer_id, user_msg, reason, ai_answer)
         if closed:
             return closed
+        if not confirmed and handoff_service.needs_consent(reason):
+            return handoff_service.offer(sid, conversation_id, customer_id, user_msg, reason, detail)
         return handoff_service.start(
             sid, conversation_id, customer_key, customer_id, user_msg, reason, detail, ai_answer,
         )
