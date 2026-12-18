@@ -64,11 +64,7 @@ CREATE TABLE IF NOT EXISTS ncb_orders (
     session_id VARCHAR(64) NOT NULL,
     order_ref VARCHAR(32) NOT NULL UNIQUE, -- e.g. ORD-20240601-0001
     total_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
-    status ENUM(
-        'pending',
-        'confirmed',
-        'cancelled'
-    ) NOT NULL DEFAULT 'pending',
+    status VARCHAR(20) NOT NULL DEFAULT 'pending', -- pending | confirmed | cancelled (no ENUM: breaks Magento deployments)
     customer_name VARCHAR(255) NULL,
     customer_phone VARCHAR(32) NULL,
     customer_address TEXT NULL,
