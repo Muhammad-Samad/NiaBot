@@ -498,8 +498,20 @@ def _owned_by(handoff: dict, sid: str, customer_id: int | None) -> bool:
     return handoff.get("session_id") == sid
 
 
+def _accepted(handoff: dict) -> bool:
+    """An open handoff the agent has accepted. Assignment only reserves the
+    agent (accepted_at NULL) while they read the history; the customer sees
+    the agent's name only once they accept (naheedopsv2 Accept Chat). Rows
+    from before the accepted_at column existed count as accepted."""
+    return "accepted_at" not in handoff or handoff.get("accepted_at") is not None
+
+
 def _state_of(handoff: dict) -> dict:
     status = handoff.get("status")
+    if status == "open" and not _accepted(handoff):
+        # Reserved for an agent who hasn't accepted yet: still "waiting" for
+        # the customer (no queue position - they're next - and no name).
+        return {"status": "waiting", "queue_position": None, "agent_name": None}
     return {
         "status": status,
         "queue_position": (
